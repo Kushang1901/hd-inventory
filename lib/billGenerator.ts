@@ -27,14 +27,34 @@ export async function downloadBillPdf(booking: any): Promise<void> {
     }
   }
 
-  // Capture the visible bill section at 3x scale for ultra-crisp resolution
+  // Capture the visible bill section at 3x scale with unconstrained height
   const canvas = await html2canvas(element, {
     scale: 3,
     useCORS: true,
     backgroundColor: "#ffffff",
     logging: false,
-    scrollY: 0,
-    scrollX: 0
+    scrollY: -window.scrollY,
+    scrollX: -window.scrollX,
+    windowWidth: document.documentElement.offsetWidth,
+    windowHeight: document.documentElement.offsetHeight,
+    onclone: (clonedDoc) => {
+      const clonedEl = clonedDoc.getElementById("print-receipt-section");
+      if (clonedEl) {
+        clonedEl.style.height = "auto";
+        clonedEl.style.maxHeight = "none";
+        clonedEl.style.overflow = "visible";
+        clonedEl.style.paddingBottom = "36px"; // Guarantee ample bottom space so timings/note never touch edge
+
+        // Unconstrain all parents in the cloned document so modal overflow never clips
+        let parent = clonedEl.parentElement;
+        while (parent) {
+          parent.style.overflow = "visible";
+          parent.style.maxHeight = "none";
+          parent.style.height = "auto";
+          parent = parent.parentElement;
+        }
+      }
+    }
   });
 
   const imgData = canvas.toDataURL("image/jpeg", 0.98);
@@ -49,12 +69,24 @@ export async function downloadBillPdf(booking: any): Promise<void> {
   const pageWidth = 210;
   const pageHeight = 297;
 
-  // Clean, elegant page margins
-  const marginX = 14; // 14mm left/right margin
-  const pdfWidth = pageWidth - (marginX * 2); // 182mm
-  const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
+  // Safe maximum printable dimensions on A4 ensuring generous margins on all 4 sides
+  const maxPdfWidth = 176;  // 17mm left & right margins
+  const maxPdfHeight = 268; // 14.5mm top & bottom margins
 
-  const marginY = 12; // 12mm top margin
+  const imgRatio = canvas.width / canvas.height;
+
+  let pdfWidth = maxPdfWidth;
+  let pdfHeight = pdfWidth / imgRatio;
+
+  // Scale down proportionally if height exceeds printable height so the full bill fits on 1 page!
+  if (pdfHeight > maxPdfHeight) {
+    pdfHeight = maxPdfHeight;
+    pdfWidth = pdfHeight * imgRatio;
+  }
+
+  // Center horizontally and vertically on the A4 page
+  const marginX = (pageWidth - pdfWidth) / 2;
+  const marginY = (pageHeight - pdfHeight) / 2;
 
   pdf.addImage(imgData, "JPEG", marginX, marginY, pdfWidth, pdfHeight, undefined, "FAST");
 

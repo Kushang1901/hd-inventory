@@ -492,7 +492,7 @@ export default function BookingsManagement() {
               </div>
 
               {/* Right Column: Provisional Bill Visual */}
-              <div className="rounded-xl overflow-hidden shadow-lg p-6 relative" style={{ background: "#ffffff", border: "1px solid #e2e8f0" }}>
+              <div className="rounded-xl overflow-visible shadow-lg p-4 md:p-6 relative" style={{ background: "#ffffff", border: "1px solid #e2e8f0" }}>
                 {/* Print Invoice Frame Container */}
                 <div
                   id="print-receipt-section"
@@ -500,7 +500,7 @@ export default function BookingsManagement() {
                   style={{
                     background: "#ffffff",
                     color: "#0f172a",
-                    padding: "16px 20px",
+                    padding: "16px 20px 28px 20px",
                     lineHeight: 1.5
                   }}
                 >

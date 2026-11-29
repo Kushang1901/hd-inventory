@@ -15,8 +15,10 @@ import {
   CheckCircle,
   XCircle,
   FileText,
-  Download
+  Download,
+  Loader2
 } from "lucide-react";
+import { downloadBillPdf } from "@/lib/billGenerator";
 
 export default function BookingsManagement() {
   const [loading, setLoading] = useState(true);
@@ -26,6 +28,7 @@ export default function BookingsManagement() {
   const [selectedBooking, setSelectedBooking] = useState<any | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [updateLoading, setUpdateLoading] = useState(false);
+  const [pdfLoading, setPdfLoading] = useState(false);
   const [confirmState, setConfirmState] = useState<{
     isOpen: boolean;
     title: string;
@@ -112,33 +115,18 @@ export default function BookingsManagement() {
     }
   };
 
-  const handleDownload = () => {
+  const handleDownload = async () => {
     if (!selectedBooking) return;
-
-    const runDownload = () => {
-      const element = document.getElementById("print-receipt-section");
-      if (element) {
-        const html2pdf = (window as any).html2pdf;
-        if (html2pdf) {
-          const opt = {
-            margin: [0.4, 0.4, 0.4, 0.4],
-            filename: `Hotel_Devang_Provisional_Bill_${selectedBooking.bookingId}.pdf`,
-            image: { type: "jpeg", quality: 0.98 },
-            html2canvas: { scale: 2.5, useCORS: true, scrollY: 0, scrollX: 0 },
-            jsPDF: { unit: "in", format: "a4", orientation: "portrait" }
-          };
-          html2pdf().from(element).set(opt).save();
-        }
+    setPdfLoading(true);
+    try {
+      await downloadBillPdf(selectedBooking);
+    } catch (err: any) {
+      console.error("PDF generation error:", err);
+      if (confirm("Could not generate direct PDF file. Would you like to use the system print dialog to Save as PDF?")) {
+        window.print();
       }
-    };
-
-    if (!(window as any).html2pdf) {
-      const script = document.createElement("script");
-      script.src = "https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js";
-      script.onload = runDownload;
-      document.body.appendChild(script);
-    } else {
-      runDownload();
+    } finally {
+      setPdfLoading(false);
     }
   };
 
@@ -480,10 +468,19 @@ export default function BookingsManagement() {
                 <div className="flex gap-3">
                   <button
                     onClick={handleDownload}
-                    className="flex-1 flex items-center justify-center gap-2 rounded-xl text-xs font-bold uppercase tracking-wider py-3 cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:bg-blue-50 active:translate-y-0 active:scale-[0.98]"
+                    disabled={pdfLoading}
+                    className="flex-1 flex items-center justify-center gap-2 rounded-xl text-xs font-bold uppercase tracking-wider py-3 cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:bg-blue-50 active:translate-y-0 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed"
                     style={{ background: "rgba(29,78,216,0.08)", color: "#1D4ED8", border: "1px solid rgba(29,78,216,0.15)" }}
                   >
-                    <Download className="h-4 w-4" /> Download PDF
+                    {pdfLoading ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" /> Generating PDF...
+                      </>
+                    ) : (
+                      <>
+                        <Download className="h-4 w-4" /> Download PDF
+                      </>
+                    )}
                   </button>
                   <button
                     onClick={() => window.print()}
@@ -496,9 +493,9 @@ export default function BookingsManagement() {
               </div>
 
               {/* Right Column: Provisional Bill Visual */}
-              <div className="border border-amber-200/50 bg-[#FCFBF9] text-zinc-950 rounded-xl overflow-hidden shadow-lg p-6 relative">
+              <div className="border border-amber-200/50 bg-white text-zinc-950 rounded-xl overflow-hidden shadow-lg p-6 relative" style={{ background: "#ffffff" }}>
                 {/* Print Invoice Frame Container */}
-                <div id="print-receipt-section" className="space-y-6 font-sans">
+                <div id="print-receipt-section" className="space-y-6 font-sans" style={{ background: "#ffffff", color: "#0f172a" }}>
                   {/* Bill header */}
                   <div className="text-center pb-4 border-b border-zinc-200">
                     <img src="/logo.png" alt="Hotel Devang Logo" className="h-10 w-10 object-contain mx-auto mb-2" />

@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { connectToDatabase, prisma } from "@/lib/db";
 import { corsResponse, handleOptions } from "@/lib/cors";
+import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
 
-export async function OPTIONS() {
-  return handleOptions();
+export async function OPTIONS(request: Request) {
+  return handleOptions(request);
 }
 
 async function sendOwnerTelegramInquiryNotification(inquiry: any) {
@@ -83,6 +84,18 @@ async function sendOwnerTelegramInquiryNotification(inquiry: any) {
 
 export async function POST(request: Request) {
   try {
+    const ip = getClientIp(request);
+    const limit = checkRateLimit(`submit-inquiry:${ip}`, 5, 60_000);
+    if (!limit.allowed) {
+      return corsResponse(
+        NextResponse.json(
+          { success: false, error: `Too many inquiry submissions. Please wait ${limit.retryAfterSeconds}s.` },
+          { status: 429 }
+        ),
+        request
+      );
+    }
+
     await connectToDatabase();
     const body = await request.json();
     

@@ -2,9 +2,10 @@ import { NextResponse } from "next/server";
 import Razorpay from "razorpay";
 import { connectToDatabase, prisma } from "@/lib/db";
 import { corsResponse, handleOptions } from "@/lib/cors";
+import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
 
-export async function OPTIONS() {
-  return handleOptions();
+export async function OPTIONS(request: Request) {
+  return handleOptions(request);
 }
 
 const razorpay = new Razorpay({
@@ -45,6 +46,18 @@ async function getRoomRate(roomType: string, subtype: string): Promise<number> {
 
 export async function POST(request: Request) {
   try {
+    const ip = getClientIp(request);
+    const limit = checkRateLimit(`create-order:${ip}`, 10, 60_000);
+    if (!limit.allowed) {
+      return corsResponse(
+        NextResponse.json(
+          { success: false, error: `Too many order attempts. Please wait ${limit.retryAfterSeconds}s.` },
+          { status: 429 }
+        ),
+        request
+      );
+    }
+
     await connectToDatabase();
     
     const { checkIn: checkInStr, checkOut: checkOutStr, rooms } = await request.json();

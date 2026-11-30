@@ -1,39 +1,38 @@
 import { NextResponse } from "next/server";
-import { corsResponse, handleOptions } from "@/lib/cors";
+import { requireAdmin } from "@/lib/auth";
 import { generateAssistantReply } from "@/lib/assistantService";
-
-export async function OPTIONS() {
-  return handleOptions();
-}
 
 export async function POST(request: Request) {
   try {
+    if (!(await requireAdmin())) {
+      return NextResponse.json(
+        { success: false, error: "Unauthorized" },
+        { status: 401 }
+      );
+    }
+
     const body = await request.json().catch(() => ({}));
-    const { sessionId, messages, userMessage, mode } = body;
+    const { sessionId, messages, userMessage } = body;
 
     const result = await generateAssistantReply({
       sessionId,
       messages,
       userMessage,
-      mode: mode || "admin",
+      mode: "admin",
     });
 
-    return corsResponse(
-      NextResponse.json({
-        success: true,
-        ...result,
-      })
-    );
+    return NextResponse.json({
+      success: true,
+      ...result,
+    });
   } catch (error: any) {
     console.error("Chat API error:", error);
-    return corsResponse(
-      NextResponse.json(
-        {
-          success: false,
-          error: error.message || "Assistant service error",
-        },
-        { status: 500 }
-      )
+    return NextResponse.json(
+      {
+        success: false,
+        error: error.message || "Assistant service error",
+      },
+      { status: 500 }
     );
   }
 }

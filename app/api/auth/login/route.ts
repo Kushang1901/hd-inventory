@@ -1,17 +1,10 @@
 import { NextResponse } from "next/server";
 import crypto from "crypto";
 import { signToken } from "@/lib/auth";
+import { getClientIp } from "@/lib/rateLimit";
 
 // Rate limiting state: max 5 failed attempts per 15 minutes per IP
 const loginAttempts = new Map<string, { count: number; lockedUntil: number }>();
-
-function getClientIp(request: Request): string {
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) {
-    return forwarded.split(",")[0].trim();
-  }
-  return request.headers.get("x-real-ip") || "unknown";
-}
 
 function safeCompare(a: string, b: string): boolean {
   if (typeof a !== "string" || typeof b !== "string") return false;
@@ -68,8 +61,16 @@ export async function POST(request: Request) {
       }
     }
 
-    const expectedUsername = process.env.ADMIN_USERNAME || "admin";
-    const expectedPassword = process.env.ADMIN_PASSWORD || "devang2026";
+    const isProd = process.env.NODE_ENV === "production";
+    const expectedUsername = process.env.ADMIN_USERNAME || (isProd ? "" : "admin");
+    const expectedPassword = process.env.ADMIN_PASSWORD || (isProd ? "" : "devang2026");
+
+    if (!expectedUsername || !expectedPassword) {
+      return NextResponse.json(
+        { success: false, error: "Server authentication is not configured." },
+        { status: 503 }
+      );
+    }
 
     const isMatch = safeCompare(username, expectedUsername) && safeCompare(password, expectedPassword);
 

@@ -11,7 +11,12 @@ function safeTimingCompare(a: string, b: string): boolean {
 export async function POST(request: Request) {
   try {
     const webhookSecret = process.env.TELEGRAM_WEBHOOK_SECRET;
-    if (webhookSecret) {
+    if (!webhookSecret) {
+      if (process.env.NODE_ENV === "production") {
+        console.error("TELEGRAM_WEBHOOK_SECRET is not configured in production.");
+        return NextResponse.json({ ok: false, error: "Webhook secret not configured" }, { status: 503 });
+      }
+    } else {
       const incomingSecret = request.headers.get("x-telegram-bot-api-secret-token");
       if (!incomingSecret || !safeTimingCompare(incomingSecret, webhookSecret)) {
         console.warn("Unauthorized Telegram webhook invocation attempt rejected.");
@@ -40,6 +45,9 @@ export async function GET(request: Request) {
   // Protect administrative webhook setting with secret key
   if (action === "set" && botToken) {
     const providedKey = searchParams.get("secret");
+    if (!webhookSecret && process.env.NODE_ENV === "production") {
+      return NextResponse.json({ error: "Webhook secret not configured" }, { status: 503 });
+    }
     if (webhookSecret && (!providedKey || !safeTimingCompare(providedKey, webhookSecret))) {
       return NextResponse.json({ error: "Unauthorized setup request" }, { status: 401 });
     }

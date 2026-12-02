@@ -57,20 +57,10 @@ export const DEFAULT_POLICIES: Record<string, string> = {
   wifi: "Free high-speed WiFi is available for all hotel guests.",
 };
 
+import { normalizeRoomType as normalizeCanonicalRoomType } from "@/lib/roomTypes";
+
 export function normalizeRoomType(roomType?: string): string {
-  if (!roomType || typeof roomType !== "string") {
-    return "Deluxe";
-  }
-
-  const lookup = roomType.trim().toLowerCase();
-  const normalized: Record<string, string> = {
-    standard: "Standard",
-    deluxe: "Deluxe",
-    "super deluxe": "Super Deluxe",
-    suite: "Suite",
-  };
-
-  return normalized[lookup] || "Deluxe";
+  return normalizeCanonicalRoomType(roomType) || "Deluxe";
 }
 
 export function normalizeSubtype(subtype?: string, roomType?: string): string {

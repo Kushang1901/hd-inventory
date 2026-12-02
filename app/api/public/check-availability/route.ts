@@ -1,6 +1,12 @@
 import { NextResponse } from "next/server";
 import { connectToDatabase, prisma } from "@/lib/db";
 import { corsResponse, handleOptions } from "@/lib/cors";
+import {
+  TOTAL_CAPACITIES,
+  createEmptyBookedCounts,
+  accumulateBookingRoomCounts,
+  normalizeRoomType,
+} from "@/lib/roomTypes";
 
 export async function OPTIONS() {
   return handleOptions();
@@ -99,16 +105,11 @@ export async function GET(request: Request) {
     const blockedRoomTypes = new Set(
       overlappingBlocks
         .filter(block => block.roomType !== "All")
-        .map(block => block.roomType)
+        .map(block => normalizeRoomType(block.roomType) || block.roomType)
     );
 
     // 2. Define standard total physical capacities
-    const totalCapacities: { [key: string]: number } = {
-      "Standard": 2,
-      "Deluxe": 31,
-      "Super Deluxe": 8,
-      "Suite": 2
-    };
+    const totalCapacities: { [key: string]: number } = { ...TOTAL_CAPACITIES };
 
     // 3. Fetch overlapping active bookings (not Cancelled)
     const activeOverlappingBookings = await prisma.booking.findMany({
@@ -119,27 +120,10 @@ export async function GET(request: Request) {
       }
     });
 
-    const bookedCounts: { [key: string]: number } = {
-      "Standard": 0,
-      "Deluxe": 0,
-      "Super Deluxe": 0,
-      "Suite": 0
-    };
+    const bookedCounts: { [key: string]: number } = createEmptyBookedCounts();
 
     activeOverlappingBookings.forEach((b: any) => {
-      if (b.rooms && b.rooms.length > 0) {
-        b.rooms.forEach((room: any) => {
-          const type = room.roomType;
-          if (bookedCounts[type] !== undefined) {
-            bookedCounts[type] += room.quantity || 1;
-          }
-        });
-      } else if (b.roomType) {
-        const type = b.roomType;
-        if (bookedCounts[type] !== undefined) {
-          bookedCounts[type] += 1;
-        }
-      }
+      accumulateBookingRoomCounts(b, bookedCounts);
     });
 
     // 3b. Fetch room restrictions overlapping this range to reduce effective capacity

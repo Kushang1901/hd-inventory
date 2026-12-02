@@ -1,6 +1,13 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import {
+  TOTAL_CAPACITIES,
+  createEmptyBookedCounts,
+  accumulateBookingRoomCounts,
+  computeRestrictionBlockedCounts,
+  normalizeRoomType,
+} from "@/lib/roomTypes";
 import { 
   Calendar as CalendarIcon, 
   ChevronLeft, 
@@ -75,18 +82,14 @@ export default function CalendarDashboard() {
   const [loading, setLoading] = useState(true);
   const [bookings, setBookings] = useState<any[]>([]);
   const [blockedDates, setBlockedDates] = useState<any[]>([]);
+  const [roomRestrictions, setRoomRestrictions] = useState<any[]>([]);
   const [currentMonth, setCurrentMonth] = useState(new Date());
   const [selectedDate, setSelectedDate] = useState(new Date());
   const [holidayCache, setHolidayCache] = useState<{ [key: string]: any }>({});
   const [currentHolidays, setCurrentHolidays] = useState<any[]>([]);
 
   // Capacities standard list
-  const totalCapacities: { [key: string]: number } = {
-    "Standard": 2,
-    "Deluxe": 31,
-    "Super Deluxe": 8,
-    "Suite": 2
-  };
+  const totalCapacities: { [key: string]: number } = { ...TOTAL_CAPACITIES };
 
   const [roomRates, setRoomRates] = useState<any>({
     "Standard": [{ name: "AC Room", price: 1500 }, { name: "Non-AC Room", price: 1200 }],
@@ -98,21 +101,26 @@ export default function CalendarDashboard() {
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const [bookingsRes, blocksRes, pricesRes] = await Promise.all([
+        const [bookingsRes, blocksRes, pricesRes, restrictionsRes] = await Promise.all([
           fetch("/api/bookings"),
           fetch("/api/blocked-dates"),
-          fetch("/api/room-prices")
+          fetch("/api/room-prices"),
+          fetch("/api/room-restrictions")
         ]);
         
         const bookingsData = await bookingsRes.json();
         const blocksData = await blocksRes.json();
         const pricesData = await pricesRes.json();
+        const restrictionsData = await restrictionsRes.json();
 
         if (bookingsData.success) {
           setBookings(bookingsData.data || []);
         }
         if (blocksData.success) {
           setBlockedDates(blocksData.data || []);
+        }
+        if (restrictionsData.success) {
+          setRoomRestrictions(restrictionsData.data || []);
         }
         if (pricesData.success && Array.isArray(pricesData.prices)) {
           const formatted: any = {
@@ -229,65 +237,62 @@ export default function CalendarDashboard() {
     const blockedTypes = new Set(
       dailyBlocks
         .filter((block) => block.roomType !== "All")
-        .map((block) => block.roomType)
+        .map((block) => normalizeRoomType(block.roomType) || block.roomType)
     );
 
     // 3. Compute booked room quantities
-    const bookedCounts: { [key: string]: number } = {
-      "Standard": 0,
-      "Deluxe": 0,
-      "Super Deluxe": 0,
-      "Suite": 0
-    };
+    const bookedCounts: { [key: string]: number } = createEmptyBookedCounts();
 
     dailyBookings.forEach((b: any) => {
-      if (b.rooms && b.rooms.length > 0) {
-        b.rooms.forEach((room: any) => {
-          const type = room.roomType;
-          if (bookedCounts[type] !== undefined) {
-            bookedCounts[type] += Number(room.quantity) || 1;
-          }
-        });
-      } else if (b.roomType) {
-        const type = b.roomType;
-        if (bookedCounts[type] !== undefined) {
-          bookedCounts[type] += 1;
-        }
-      }
+      accumulateBookingRoomCounts(b, bookedCounts);
     });
+
+    // 3b. Find overlapping room restrictions for this date
+    const dailyRestrictions = roomRestrictions.filter((r) => {
+      const startTime = normalizeDbDate(r.startDate);
+      const endTime = normalizeDbDate(r.endDate);
+      return targetTime >= startTime && targetTime <= endTime;
+    });
+    const restrictionBlockedCounts = computeRestrictionBlockedCounts(dailyRestrictions);
 
     // 4. Assemble rooms inventory for this specific day
     const rooms = Object.keys(totalCapacities).map((type) => {
       const capacity = totalCapacities[type];
+      const restricted = restrictionBlockedCounts[type] || 0;
+      const effectiveCapacity = Math.max(0, capacity - restricted);
       const booked = bookedCounts[type] || 0;
       const isBlocked = isHotelFullyBlocked || blockedTypes.has(type);
-      const available = isBlocked ? 0 : Math.max(0, capacity - booked);
+      const available = isBlocked ? 0 : Math.max(0, effectiveCapacity - booked);
       
       return {
         roomType: type,
         totalCapacity: capacity,
+        restrictedCount: restricted,
+        effectiveCapacity,
         bookedCount: booked,
         availableCount: available,
         isBlocked: isBlocked,
         blockReason: isBlocked 
           ? (isHotelFullyBlocked 
               ? dailyBlocks.find((b) => b.roomType === "All")?.reason 
-              : dailyBlocks.find((b) => b.roomType === type)?.reason) || "Blocked"
+              : dailyBlocks.find((b) => (normalizeRoomType(b.roomType) || b.roomType) === type)?.reason) || "Blocked"
           : null
       };
     });
 
     const totalRooms = Object.values(totalCapacities).reduce((sum, c) => sum + c, 0);
     const totalBooked = Object.values(bookedCounts).reduce((sum, b) => sum + b, 0);
+    const totalRestricted = Object.values(restrictionBlockedCounts).reduce((sum, r) => sum + r, 0);
     const totalBlockedCount = rooms.filter(r => r.isBlocked).length;
+    const totalAvailableAll = rooms.reduce((sum, r) => sum + r.availableCount, 0);
     
     // Status Code: "Fully Blocked", "Sold Out", "Partially Booked", "Available"
     let dayStatus = "Available";
     if (isHotelFullyBlocked) {
       dayStatus = "Fully Blocked";
-    } else if (totalBooked >= totalRooms) {
+    } else if (totalAvailableAll === 0) {
       dayStatus = "Sold Out";
-    } else if (totalBooked > 0 || totalBlockedCount > 0) {
+    } else if (totalBooked > 0 || totalRestricted > 0 || totalBlockedCount > 0) {
       dayStatus = "Partially Booked";
     }
 

@@ -2,6 +2,14 @@ import { NextResponse } from "next/server";
 import crypto from "crypto";
 import { connectToDatabase, prisma } from "@/lib/db";
 import { corsResponse, handleOptions } from "@/lib/cors";
+import {
+  TOTAL_CAPACITIES,
+  createEmptyBookedCounts,
+  accumulateBookingRoomCounts,
+  computeRestrictionBlockedCounts,
+  getNightlyRoomRate,
+  normalizeRoomType,
+} from "@/lib/roomTypes";
 
 export async function OPTIONS() {
   return handleOptions();
@@ -198,56 +206,37 @@ export async function POST(request: Request) {
       }
     });
 
-    const totalCapacities: { [key: string]: number } = {
-      "Standard": 2,
-      "Deluxe": 31,
-      "Super Deluxe": 8,
-      "Suite": 2
-    };
+    const totalCapacities: { [key: string]: number } = { ...TOTAL_CAPACITIES };
 
-    const bookedCounts: { [key: string]: number } = {
-      "Standard": 0,
-      "Deluxe": 0,
-      "Super Deluxe": 0,
-      "Suite": 0
-    };
+    const bookedCounts: { [key: string]: number } = createEmptyBookedCounts();
 
     activeOverlappingBookings.forEach((b: any) => {
-      if (b.rooms && b.rooms.length > 0) {
-        b.rooms.forEach((room: any) => {
-          const type = room.roomType;
-          if (bookedCounts[type] !== undefined) {
-            bookedCounts[type] += Number(room.quantity) || 1;
-          }
-        });
-      } else if (b.roomType) {
-        const type = b.roomType;
-        if (bookedCounts[type] !== undefined) {
-          bookedCounts[type] += 1;
-        }
-      }
+      accumulateBookingRoomCounts(b, bookedCounts);
     });
 
-    const requestedCounts: { [key: string]: number } = {
-      "Standard": 0,
-      "Deluxe": 0,
-      "Super Deluxe": 0,
-      "Suite": 0
-    };
+    const requestedCounts: { [key: string]: number } = createEmptyBookedCounts();
 
     for (const room of rooms) {
-      const type = room.roomType;
-      if (requestedCounts[type] !== undefined) {
+      const type = normalizeRoomType(room.roomType);
+      if (type && requestedCounts[type] !== undefined) {
         requestedCounts[type] += Number(room.quantity) || 0;
       }
     }
 
+    const overlappingRestrictions = await prisma.roomRestriction.findMany({
+      where: {
+        startDate: { lte: checkOut },
+        endDate: { gte: checkIn }
+      }
+    });
+    const restrictionBlockedCounts = computeRestrictionBlockedCounts(overlappingRestrictions);
+
     for (const type of Object.keys(totalCapacities)) {
       const requested = requestedCounts[type];
       if (requested > 0) {
-        const cap = totalCapacities[type];
+        const effectiveCap = Math.max(0, totalCapacities[type] - (restrictionBlockedCounts[type] || 0));
         const booked = bookedCounts[type] || 0;
-        const remaining = Math.max(0, cap - booked);
+        const remaining = Math.max(0, effectiveCap - booked);
         
         if (requested > remaining) {
           return corsResponse(NextResponse.json({
@@ -259,25 +248,48 @@ export async function POST(request: Request) {
     }
 
     // Dynamic price sheet calculations on server side (Zero-Tampering Security)
+    const dbPrices = await prisma.roomPrice.findMany({});
+    const seasonalPrices = await prisma.seasonalPrice.findMany({
+      where: {
+        startDate: { lte: checkOut },
+        endDate: { gte: checkIn }
+      }
+    });
+
     let calculatedTotal = 0;
     const timeDiff = Math.abs(checkOut.getTime() - checkIn.getTime());
-    const nights = Math.round(timeDiff / (1000 * 60 * 60 * 24));
+    const nights = Math.max(1, Math.round(timeDiff / (1000 * 60 * 60 * 24)));
 
-    const roomDetailsForSave = await Promise.all(rooms.map(async (room: any) => {
-      const baseRate = await getRoomRate(room.roomType, room.selectedSubtype);
-      const mattressCount = (room.guests > 2 && room.roomType !== "Standard") ? (room.guests - 2) : 0;
-      const rate = baseRate + (mattressCount * 350);
-      calculatedTotal += rate * room.quantity * nights;
+    const roomDetailsForSave = rooms.map((room: any) => {
+      const canonicalRoomType = normalizeRoomType(room.roomType) || room.roomType;
+      const mattressCount = (room.guests > 2 && canonicalRoomType !== "Standard") ? (room.guests - 2) : 0;
+      const mattressCharge = mattressCount * 350;
+
+      let roomNightsSum = 0;
+      for (let i = 0; i < nights; i++) {
+        const nightDate = new Date(checkIn.getTime() + i * 24 * 60 * 60 * 1000);
+        const baseRate = getNightlyRoomRate({
+          roomType: canonicalRoomType,
+          subtype: room.selectedSubtype,
+          date: nightDate,
+          dbPrices,
+          seasonalPrices,
+        });
+        roomNightsSum += baseRate + mattressCharge;
+      }
+
+      const avgPricePerNight = Math.round(roomNightsSum / nights);
+      calculatedTotal += roomNightsSum * room.quantity;
       
       return {
-        roomType: room.roomType,
+        roomType: canonicalRoomType,
         selectedSubtype: room.selectedSubtype,
         quantity: Number(room.quantity),
         guests: Number(room.guests),
-        extraMattress: room.guests > 2 && room.roomType !== "Standard",
-        pricePerNight: rate
+        extraMattress: room.guests > 2 && canonicalRoomType !== "Standard",
+        pricePerNight: avgPricePerNight
       };
-    }));
+    });
 
     const gstAmount = Math.ceil(calculatedTotal * 0.05);
     const totalWithGst = calculatedTotal + gstAmount;
@@ -290,7 +302,7 @@ export async function POST(request: Request) {
     const bookingId = `HD-${dateStr}-${randDigits}`;
 
     // Compute main fields for backwards compatibility
-    const mainRoomType = rooms.map((r: any) => `${r.quantity}x ${r.roomType}`).join(", ");
+    const mainRoomType = rooms.map((r: any) => `${r.quantity}x ${normalizeRoomType(r.roomType) || r.roomType}`).join(", ");
     const mainSubtype = rooms.map((r: any) => r.selectedSubtype).join(", ");
 
     const createdBooking = await prisma.booking.create({

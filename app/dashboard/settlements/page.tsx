@@ -338,7 +338,7 @@ export default function SettlementsPage() {
               </div>
             </div>
 
-            {/* Card 4: Deductible Fees & GST */}
+            {/* Card 4: Razorpay Commission */}
             <div 
               className="relative overflow-hidden rounded-2xl p-5 bg-white border border-rose-100"
               style={{ boxShadow: "0 4px 20px rgba(13,27,74,0.04)" }}
@@ -346,17 +346,17 @@ export default function SettlementsPage() {
               <div className="absolute top-0 left-0 right-0 h-1 bg-rose-500" />
               <div className="flex items-center justify-between mb-3 mt-1">
                 <span className="text-[10px] uppercase tracking-widest font-bold text-slate-400">
-                  Razorpay Fees & GST
+                  Razorpay Commission
                 </span>
                 <div className="p-2 bg-rose-50 rounded-lg">
                   <Info className="h-4 w-4 text-rose-500" />
                 </div>
               </div>
               <div className="text-2xl md:text-3xl font-bold tracking-tight mb-1 text-slate-800">
-                ₹{(summary.totalFees + summary.totalTax).toLocaleString("en-IN")}
+                ₹{Number((summary.totalFees + summary.totalTax).toFixed(2)).toLocaleString("en-IN", { maximumFractionDigits: 2 })}
               </div>
               <div className="text-[10px] text-rose-500 font-semibold">
-                Fees: ₹{summary.totalFees.toLocaleString("en-IN")} | GST: ₹{summary.totalTax.toLocaleString("en-IN")}
+                Fees: ₹{Number(summary.totalFees.toFixed(2)).toLocaleString("en-IN", { maximumFractionDigits: 2 })} | GST: ₹{Number(summary.totalTax.toFixed(2)).toLocaleString("en-IN", { maximumFractionDigits: 2 })}
               </div>
             </div>
           </div>

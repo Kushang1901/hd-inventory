@@ -302,6 +302,24 @@ export async function GET(request: Request) {
     const totalFeesFromSettlements = processedSettlements.reduce((acc: number, s: any) => acc + ((s.fees || 0) / 100), 0);
     const totalTaxFromSettlements = processedSettlements.reduce((acc: number, s: any) => acc + ((s.tax || 0) / 100), 0);
 
+    // Razorpay often deducts commission at the individual payment level (pay.fee includes pay.tax),
+    // leaving settlement-level s.fees and s.tax as 0. Fall back to payment-level fees or gross-minus-net.
+    const totalCommissionFromPayments = settledPayments.reduce((acc: number, p: any) => acc + (p.fee || 0), 0);
+    const totalTaxFromPayments = settledPayments.reduce((acc: number, p: any) => acc + (p.tax || 0), 0);
+
+    let effectiveFees = totalFeesFromSettlements;
+    let effectiveTax = totalTaxFromSettlements;
+
+    if (effectiveFees + effectiveTax === 0) {
+      if (totalCommissionFromPayments > 0) {
+        effectiveTax = Math.round(totalTaxFromPayments * 100) / 100;
+        effectiveFees = Math.max(0, Math.round((totalCommissionFromPayments - totalTaxFromPayments) * 100) / 100);
+      } else {
+        effectiveFees = Math.max(0, Math.round((totalSettledAmount - totalPayoutsFromSettlements) * 100) / 100);
+        effectiveTax = 0;
+      }
+    }
+
     // Net received is the sum of payouts that went into the bank
     const netReceivedInBank = totalPayoutsFromSettlements;
 
@@ -327,8 +345,8 @@ export async function GET(request: Request) {
           totalSettled: totalSettledAmount,
           netReceivedInBank: netReceivedInBank,
           totalOnlineRevenue: totalOnlineRevenue,
-          totalFees: totalFeesFromSettlements,
-          totalTax: totalTaxFromSettlements,
+          totalFees: effectiveFees,
+          totalTax: effectiveTax,
           pendingCount: pendingPayments.length
         }
       }

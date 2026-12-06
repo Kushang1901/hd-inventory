@@ -145,6 +145,8 @@ export async function GET(request: Request) {
         return {
           id: pay.id,
           amount: pay.amount / 100,
+          fee: pay.fee ? pay.fee / 100 : 0,
+          tax: pay.tax ? pay.tax / 100 : 0,
           status: pay.status,
           method: pay.method,
           email: pay.email,
@@ -330,15 +332,36 @@ export async function GET(request: Request) {
     return NextResponse.json({
       success: true,
       data: {
-        settlements: settlements.map((s: any) => ({
-          id: s.id,
-          amount: s.amount / 100,
-          status: s.status,
-          fees: (s.fees || 0) / 100,
-          tax: (s.tax || 0) / 100,
-          utr: s.utr,
-          created_at: s.created_at
-        })),
+        settlements: settlements.map((s: any) => {
+          const netAmt = s.amount / 100;
+          let feesAmt = (s.fees || 0) / 100;
+          let taxAmt = (s.tax || 0) / 100;
+
+          if (feesAmt + taxAmt === 0) {
+            const batchPayments = mappedPayments.filter((p: any) => p.settlement_id === s.id);
+            const batchFeeTotal = batchPayments.reduce((acc: number, p: any) => acc + (p.fee || 0), 0);
+            const batchTaxTotal = batchPayments.reduce((acc: number, p: any) => acc + (p.tax || 0), 0);
+            const batchGrossTotal = batchPayments.reduce((acc: number, p: any) => acc + (p.amount || 0), 0);
+
+            if (batchFeeTotal > 0) {
+              taxAmt = Math.round(batchTaxTotal * 100) / 100;
+              feesAmt = Math.max(0, Math.round((batchFeeTotal - batchTaxTotal) * 100) / 100);
+            } else if (batchGrossTotal > netAmt) {
+              feesAmt = Math.max(0, Math.round((batchGrossTotal - netAmt) * 100) / 100);
+              taxAmt = 0;
+            }
+          }
+
+          return {
+            id: s.id,
+            amount: netAmt,
+            status: s.status,
+            fees: feesAmt,
+            tax: taxAmt,
+            utr: s.utr,
+            created_at: s.created_at
+          };
+        }),
         payments: mappedPayments,
         summary: {
           pendingSettlement: pendingSettlementAmount,

@@ -546,6 +546,7 @@ export default function SettlementsPage() {
                           <th className="py-3 px-4">Customer Contact</th>
                           <th className="py-3 px-4">Method</th>
                           <th className="py-3 px-4 text-right">Paid Amount</th>
+                          <th className="py-3 px-4 text-right">Razorpay Commission</th>
                           <th className="py-3 px-4">Settlement Status</th>
                           <th className="py-3 px-4">Payout Ref ID</th>
                         </tr>
@@ -590,6 +591,16 @@ export default function SettlementsPage() {
                             </td>
                             <td className="py-3.5 px-4 text-right font-bold text-slate-800">
                               ₹{pay.amount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                            </td>
+                            <td className="py-3.5 px-4 text-right">
+                              <div className="font-semibold text-rose-500">
+                                -₹{(pay.fee || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              </div>
+                              {(pay.tax || 0) > 0 && (
+                                <div className="text-[10px] text-slate-400">
+                                  incl. ₹{pay.tax!.toFixed(2)} GST
+                                </div>
+                              )}
                             </td>
                             <td className="py-3.5 px-4">
                               {pay.status === "refunded" ? (
@@ -772,6 +783,8 @@ export default function SettlementsPage() {
                             <th className="py-3 px-4">Date/Time</th>
                             <th className="py-3 px-4">Method</th>
                             <th className="py-3 px-4 text-right">Amount (Gross)</th>
+                            <th className="py-3 px-4 text-right">Commission</th>
+                            <th className="py-3 px-4 text-right">Net</th>
                             <th className="py-3 px-4 text-right">Settled Status</th>
                           </tr>
                         </thead>
@@ -802,6 +815,12 @@ export default function SettlementsPage() {
                               </td>
                               <td className="py-3 px-4 text-right font-black text-slate-800">
                                 ₹{pay.amount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                              </td>
+                              <td className="py-3 px-4 text-right font-semibold text-rose-500">
+                                -₹{(pay.fee || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              </td>
+                              <td className="py-3 px-4 text-right font-bold text-emerald-600">
+                                ₹{(pay.amount - (pay.fee || 0)).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                               </td>
                               <td className="py-3 px-4 text-right">
                                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[9px] font-bold uppercase text-emerald-600 border border-emerald-100">

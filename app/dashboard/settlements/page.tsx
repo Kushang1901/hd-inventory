@@ -646,7 +646,7 @@ export default function SettlementsPage() {
       {selectedSettlement && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
           <div 
-            className="relative w-full max-w-4xl bg-white rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[85vh] border animate-scaleUp"
+            className="relative w-full max-w-5xl bg-white rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[85vh] border animate-scaleUp"
             style={{ 
               borderColor: "rgba(29,78,216,0.12)"
             }}
@@ -718,13 +718,13 @@ export default function SettlementsPage() {
                 {/* Fees & Deductions Card */}
                 <div className="bg-white p-4.5 rounded-xl border border-slate-100 shadow-sm flex flex-col justify-between">
                   <div className="flex items-center justify-between mb-2">
-                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Fees & GST</span>
+                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Razorpay Commission</span>
                     <div className="p-1.5 bg-rose-50 rounded-lg text-rose-500">
                       <AlertCircle className="h-4 w-4" />
                     </div>
                   </div>
                   <div className="text-xl font-bold text-rose-600">
-                    -₹{(selectedSettlement.fees + selectedSettlement.tax).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                    -₹{(selectedSettlement.fees + selectedSettlement.tax).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </div>
                 </div>
 
@@ -816,8 +816,15 @@ export default function SettlementsPage() {
                               <td className="py-3 px-4 text-right font-black text-slate-800">
                                 ₹{pay.amount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                               </td>
-                              <td className="py-3 px-4 text-right font-semibold text-rose-500">
-                                -₹{(pay.fee || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              <td className="py-3 px-4 text-right">
+                                <div className="font-semibold text-rose-500">
+                                  -₹{(pay.fee || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                </div>
+                                {(pay.tax || 0) > 0 && (
+                                  <div className="text-[9px] text-slate-400">
+                                    incl. ₹{pay.tax!.toFixed(2)} GST
+                                  </div>
+                                )}
                               </td>
                               <td className="py-3 px-4 text-right font-bold text-emerald-600">
                                 ₹{(pay.amount - (pay.fee || 0)).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}

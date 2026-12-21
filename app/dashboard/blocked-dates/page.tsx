@@ -465,6 +465,14 @@ export default function BlockedDatesManagement() {
     return cells;
   }, [calendarMonth, filteredBlocks]);
 
+  const isAtMinCalendarMonth = useMemo(() => {
+    const now = new Date();
+    return (
+      calendarMonth.getFullYear() === now.getFullYear() &&
+      calendarMonth.getMonth() === now.getMonth()
+    );
+  }, [calendarMonth]);
+
   const selectedDayBlocks = useMemo(() => {
     if (!selectedCalendarDay) return [];
     return filteredBlocks.filter((b) => {
@@ -1033,10 +1041,15 @@ export default function BlockedDatesManagement() {
                   Today
                 </button>
                 <button
-                  onClick={() =>
-                    setCalendarMonth(new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() - 1, 1))
-                  }
-                  className="rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 p-1.5 text-slate-600 cursor-pointer"
+                  onClick={() => {
+                    if (isAtMinCalendarMonth) return;
+                    setCalendarMonth(new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() - 1, 1));
+                  }}
+                  disabled={isAtMinCalendarMonth}
+                  title={isAtMinCalendarMonth ? "Past months cannot be viewed" : "Previous month"}
+                  className={`rounded-lg border border-slate-200 bg-slate-50 p-1.5 text-slate-600 transition ${
+                    isAtMinCalendarMonth ? "opacity-35 cursor-not-allowed" : "hover:bg-slate-100 cursor-pointer"
+                  }`}
                   aria-label="Previous month"
                 >
                   <ChevronLeft className="h-4 w-4" />
@@ -1068,23 +1081,32 @@ export default function BlockedDatesManagement() {
                 if (!cell) {
                   return <div key={`empty-${idx}`} className="h-16 sm:h-20 rounded-xl bg-slate-50/40" />;
                 }
-                const hasAllBlock = cell.blocks.some((b) => b.roomType === "All");
-                const hasRoomBlock = cell.blocks.some((b) => b.roomType !== "All");
-                const isSelected = selectedCalendarDay === cell.dateStr;
+                const isPast = cell.dateStr < todayStr;
+                const hasAllBlock = !isPast && cell.blocks.some((b) => b.roomType === "All");
+                const hasRoomBlock = !isPast && cell.blocks.some((b) => b.roomType !== "All");
+                const isSelected = !isPast && selectedCalendarDay === cell.dateStr;
                 const isToday = cell.dateStr === todayStr;
 
                 return (
                   <button
                     key={cell.dateStr}
-                    onClick={() => setSelectedCalendarDay(cell.dateStr)}
-                    className="h-16 sm:h-20 rounded-xl border p-1.5 sm:p-2 text-left flex flex-col justify-between transition cursor-pointer relative"
+                    onClick={() => !isPast && setSelectedCalendarDay(cell.dateStr)}
+                    disabled={isPast}
+                    title={isPast ? "Past date (unavailable)" : undefined}
+                    className={`h-16 sm:h-20 rounded-xl border p-1.5 sm:p-2 text-left flex flex-col justify-between transition relative ${
+                      isPast ? "cursor-not-allowed" : "cursor-pointer"
+                    }`}
                     style={{
-                      background: hasAllBlock
+                      background: isPast
+                        ? "#F8FAFC"
+                        : hasAllBlock
                         ? "rgba(220,38,38,0.06)"
                         : hasRoomBlock
                         ? "rgba(29,78,216,0.06)"
                         : "#FFFFFF",
-                      borderColor: isSelected
+                      borderColor: isPast
+                        ? "#E2E8F0"
+                        : isSelected
                         ? "#1E3A8A"
                         : hasAllBlock
                         ? "rgba(220,38,38,0.28)"
@@ -1097,13 +1119,17 @@ export default function BlockedDatesManagement() {
                     <div className="flex items-center justify-between w-full">
                       <span
                         className={`text-xs font-bold ${
-                          isToday ? "rounded-full px-1.5 py-0.5 text-white text-[10px]" : "text-slate-700"
+                          isToday
+                            ? "rounded-full px-1.5 py-0.5 text-white text-[10px]"
+                            : isPast
+                            ? "text-slate-400 line-through"
+                            : "text-slate-700"
                         }`}
                         style={isToday ? { background: "#1E3A8A" } : undefined}
                       >
                         {cell.day}
                       </span>
-                      {cell.blocks.length > 0 && (
+                      {!isPast && cell.blocks.length > 0 && (
                         <span
                           className="text-[9px] font-bold rounded-full px-1.5 py-0.2"
                           style={{
@@ -1116,7 +1142,11 @@ export default function BlockedDatesManagement() {
                       )}
                     </div>
 
-                    {cell.blocks.length > 0 && (
+                    {isPast ? (
+                      <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                        <X className="h-6 w-6 text-slate-300/90" strokeWidth={2.2} />
+                      </div>
+                    ) : cell.blocks.length > 0 ? (
                       <div className="flex items-center gap-1 flex-wrap">
                         {hasAllBlock && (
                           <span className="h-1.5 w-full rounded-full" style={{ background: "#DC2626" }} />
@@ -1125,7 +1155,7 @@ export default function BlockedDatesManagement() {
                           <span className="h-1.5 w-full rounded-full" style={{ background: "#1D4ED8" }} />
                         )}
                       </div>
-                    )}
+                    ) : null}
                   </button>
                 );
               })}
@@ -1144,6 +1174,10 @@ export default function BlockedDatesManagement() {
               <span className="inline-flex items-center gap-1.5">
                 <span className="h-2.5 w-2.5 rounded-full border border-slate-300 bg-white" />
                 Open for Booking
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <X className="h-3.5 w-3.5 text-slate-400" strokeWidth={2.5} />
+                Past Date
               </span>
             </div>
           </div>

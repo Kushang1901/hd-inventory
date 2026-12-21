@@ -19,7 +19,8 @@ import {
   AlertTriangle,
   CheckCircle2,
   Lock,
-  DoorOpen
+  DoorOpen,
+  X
 } from "lucide-react";
 
 const INDIAN_HOLIDAYS: { [key: number]: { date: number; name: string; type: "Gazetted" | "Restricted" | "Festival" }[] } = {
@@ -333,7 +334,16 @@ export default function CalendarDashboard() {
     daysGrid.push(new Date(year, month + 1, i));
   }
 
+  const todayRef = new Date();
+  const todayMidnight = new Date(todayRef.getFullYear(), todayRef.getMonth(), todayRef.getDate()).getTime();
+  const isAtMinMonth = year === todayRef.getFullYear() && month === todayRef.getMonth();
+
+  const isPastDate = (date: Date) => {
+    return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime() < todayMidnight;
+  };
+
   const handlePrevMonth = () => {
+    if (isAtMinMonth) return;
     setCurrentMonth(new Date(year, month - 1, 1));
   };
 
@@ -413,7 +423,11 @@ export default function CalendarDashboard() {
                 <div className="flex gap-2">
                   <button 
                     onClick={handlePrevMonth}
-                    className="p-2 border border-slate-200 bg-slate-50 rounded-xl hover:bg-slate-100 text-slate-600 hover:text-slate-800 transition cursor-pointer"
+                    disabled={isAtMinMonth}
+                    title={isAtMinMonth ? "Past months cannot be viewed" : "Previous month"}
+                    className={`p-2 border border-slate-200 bg-slate-50 rounded-xl text-slate-600 transition ${
+                      isAtMinMonth ? "opacity-35 cursor-not-allowed" : "hover:bg-slate-100 hover:text-slate-800 cursor-pointer"
+                    }`}
                     type="button"
                   >
                     <ChevronLeft className="h-4 w-4" />
@@ -452,9 +466,10 @@ export default function CalendarDashboard() {
               {/* Calendar grid cells */}
               <div className="grid grid-cols-7 gap-2">
                 {daysGrid.map((date, idx) => {
-                  const dayStats = getDateStats(date);
                   const isCurrentMonth = date.getMonth() === month;
-                  const daySelected = isSelected(date);
+                  const isPast = isCurrentMonth && isPastDate(date);
+                  const dayStats = getDateStats(date);
+                  const daySelected = isSelected(date) && !isPast;
                   const dayToday = isToday(date);
 
                   // Color mapping based on occupancy status
@@ -464,7 +479,10 @@ export default function CalendarDashboard() {
                   let dotColor = "bg-slate-400";
 
                   if (isCurrentMonth) {
-                    if (dayStats.status === "Fully Blocked") {
+                    if (isPast) {
+                      statusBorder = "border-slate-200/80 bg-slate-50/90";
+                      statusLabel = "Past";
+                    } else if (dayStats.status === "Fully Blocked") {
                       statusBorder = "border-red-200 bg-red-50 hover:bg-red-100/60";
                       statusGlow = "shadow-[inset_0_0_8px_rgba(239,68,68,0.02)]";
                       dotColor = "bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.5)]";
@@ -492,10 +510,15 @@ export default function CalendarDashboard() {
                   return (
                     <button
                       key={idx}
-                      onClick={() => isCurrentMonth && setSelectedDate(date)}
-                      disabled={!isCurrentMonth}
+                      onClick={() => isCurrentMonth && !isPast && setSelectedDate(date)}
+                      disabled={!isCurrentMonth || isPast}
+                      title={isPast ? "Past date (unavailable)" : undefined}
                       className={`relative min-h-[76px] flex flex-col items-start justify-between p-2.5 rounded-xl border text-left transition duration-200 outline-none ${
-                        isCurrentMonth ? "cursor-pointer" : "cursor-default"
+                        isCurrentMonth && !isPast
+                          ? "cursor-pointer"
+                          : isPast
+                            ? "cursor-not-allowed"
+                            : "cursor-default"
                       } ${statusBorder} ${statusGlow} ${
                         daySelected 
                           ? "!border-blue-600 ring-2 ring-blue-100 bg-blue-50/10 shadow-sm" 
@@ -510,24 +533,30 @@ export default function CalendarDashboard() {
                               ? "text-blue-600" 
                               : dayToday 
                                 ? "text-blue-600 border border-blue-200 rounded-lg px-2 py-0.5 bg-blue-50 text-[10px]" 
-                                : isCurrentMonth 
-                                  ? "text-slate-800" 
-                                  : "text-slate-300"
+                                : isPast
+                                  ? "text-slate-400 line-through"
+                                  : isCurrentMonth 
+                                    ? "text-slate-800" 
+                                    : "text-slate-300"
                           }`}
                         >
                           {date.getDate()}
                         </span>
                         
-                        {isCurrentMonth && (
+                        {isCurrentMonth && !isPast && (
                           <span className={`h-1.5 w-1.5 rounded-full ${dotColor}`}></span>
                         )}
                       </div>
 
-                      {isCurrentMonth && (
+                      {isPast ? (
+                        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                          <X className="h-6 w-6 text-slate-300/90" strokeWidth={2.2} />
+                        </div>
+                      ) : isCurrentMonth ? (
                         <span className="text-[9px] text-slate-400 font-bold truncate w-full mt-1.5 leading-none block uppercase tracking-wide">
                           {statusLabel}
                         </span>
-                      )}
+                      ) : null}
                     </button>
                   );
                 })}
@@ -546,6 +575,10 @@ export default function CalendarDashboard() {
                 <span className="flex items-center gap-2">
                   <span className="h-2 w-2 rounded-full bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.5)]"></span>
                   <span>Sold Out / Blocked</span>
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <X className="h-3 w-3 text-slate-400" strokeWidth={2.5} />
+                  <span>Past Date</span>
                 </span>
               </div>
 

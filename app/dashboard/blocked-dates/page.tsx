@@ -1,27 +1,48 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import ConfirmDialog from "@/components/ConfirmDialog";
-import { 
-  CalendarOff, 
-  Plus, 
-  Trash2, 
+import {
+  CalendarOff,
+  Plus,
+  Trash2,
   AlertCircle,
   Calendar,
-  Layers,
-  HelpCircle,
+  CalendarDays,
   Pencil,
   X,
-  Clock
+  Clock,
+  Search,
+  LayoutList,
+  ChevronLeft,
+  ChevronRight,
+  Building2,
+  BedDouble,
+  CheckCircle2,
+  Eye,
+  RotateCcw,
 } from "lucide-react";
+
+type ScopeFilter = "ALL_SCOPES" | "All" | "Standard" | "Deluxe" | "Super Deluxe" | "Suite";
+type ViewMode = "timeline" | "calendar";
+
+const ROOM_SCOPE_OPTIONS = [
+  { value: "All", label: "Entire Hotel", sub: "All room categories", icon: Building2 },
+  { value: "Standard", label: "Standard", sub: "Standard rooms only", icon: BedDouble },
+  { value: "Deluxe", label: "Deluxe", sub: "Deluxe rooms only", icon: BedDouble },
+  { value: "Super Deluxe", label: "Super Deluxe", sub: "Super Deluxe only", icon: BedDouble },
+  { value: "Suite", label: "Suite", sub: "Suite rooms only", icon: BedDouble },
+] as const;
 
 export default function BlockedDatesManagement() {
   const getLocalDateString = (d: Date = new Date()) => {
     const year = d.getFullYear();
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
+    const month = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
     return `${year}-${month}-${day}`;
   };
+
+  const todayStr = useMemo(() => getLocalDateString(), []);
 
   const [loading, setLoading] = useState(true);
   const [blocks, setBlocks] = useState<any[]>([]);
@@ -34,6 +55,18 @@ export default function BlockedDatesManagement() {
   const [success, setSuccess] = useState("");
   const [editingBlockId, setEditingBlockId] = useState<string | null>(null);
   const [selectedPreviewBlock, setSelectedPreviewBlock] = useState<any | null>(null);
+
+  // New layout & filter states
+  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<ViewMode>("timeline");
+  const [scopeFilter, setScopeFilter] = useState<ScopeFilter>("ALL_SCOPES");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [calendarMonth, setCalendarMonth] = useState(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), 1);
+  });
+  const [selectedCalendarDay, setSelectedCalendarDay] = useState<string | null>(null);
+
   const [confirmState, setConfirmState] = useState<{
     isOpen: boolean;
     title: string;
@@ -49,9 +82,11 @@ export default function BlockedDatesManagement() {
     onConfirm: () => {},
   });
 
-  // Flatpickr instances references
-  const [startFp, setStartFp] = useState<any>(null);
-  const [endFp, setEndFp] = useState<any>(null);
+  // Flatpickr refs
+  const startInputRef = useRef<HTMLInputElement | null>(null);
+  const endInputRef = useRef<HTMLInputElement | null>(null);
+  const startFpRef = useRef<any>(null);
+  const endFpRef = useRef<any>(null);
 
   const fetchBlocks = async () => {
     try {
@@ -71,130 +106,191 @@ export default function BlockedDatesManagement() {
     fetchBlocks();
   }, []);
 
-  // Load Flatpickr dynamically client-side and initialize pickers
+  // Auto-clear success banner after a few seconds
   useEffect(() => {
-    let activeStartFp: any = null;
-    let activeEndFp: any = null;
+    if (!success) return;
+    const t = setTimeout(() => setSuccess(""), 4500);
+    return () => clearTimeout(t);
+  }, [success]);
 
-    // Dynamically import flatpickr inside useEffect to bypass SSR window issues
+  // Initialize Flatpickr whenever the drawer opens
+  useEffect(() => {
+    if (!isDrawerOpen) {
+      if (startFpRef.current) {
+        startFpRef.current.destroy();
+        startFpRef.current = null;
+      }
+      if (endFpRef.current) {
+        endFpRef.current.destroy();
+        endFpRef.current = null;
+      }
+      return;
+    }
+
+    let cancelled = false;
+
+    const parseDMY = (datestr: string) => {
+      if (datestr && datestr.includes("/")) {
+        const parts = datestr.split("/");
+        if (parts.length === 3) {
+          const day = parseInt(parts[0], 10);
+          const month = parseInt(parts[1], 10) - 1;
+          const year = parseInt(parts[2], 10);
+          const d = new Date(year, month, day);
+          if (!isNaN(d.getTime())) return d;
+        }
+      }
+      return new Date(datestr);
+    };
+
+    const setupAutoSlash = (element: HTMLInputElement, fpInstance: any) => {
+      if (!element) return;
+      element.addEventListener("input", function (e: any) {
+        const clean = e.target.value.replace(/\D/g, "").slice(0, 8);
+        let formatted = "";
+        if (clean.length > 0) formatted += clean.slice(0, 2);
+        if (clean.length > 2) formatted += "/" + clean.slice(2, 4);
+        if (clean.length > 4) formatted += "/" + clean.slice(4, 8);
+        e.target.value = formatted;
+
+        if (formatted.length === 10) {
+          const parts = formatted.split("/");
+          const day = parseInt(parts[0], 10);
+          const month = parseInt(parts[1], 10) - 1;
+          const year = parseInt(parts[2], 10);
+          const d = new Date(year, month, day);
+          if (!isNaN(d.getTime()) && year >= 2020) {
+            fpInstance.setDate(d, true);
+          }
+        }
+      });
+    };
+
     import("flatpickr").then((module) => {
+      if (cancelled || !startInputRef.current || !endInputRef.current) return;
       const fp = module.default;
-      
-      // Load flatpickr base stylesheet
       import("flatpickr/dist/flatpickr.css");
 
-      activeStartFp = fp("#startDate", {
+      const activeStartFp = fp(startInputRef.current, {
         altInput: true,
         altFormat: "d/m/Y",
         dateFormat: "Y-m-d",
         allowInput: true,
         defaultDate: startDate || undefined,
-        minDate: "today",
-        parseDate: (datestr) => {
-          if (datestr && datestr.includes("/")) {
-            const parts = datestr.split("/");
-            if (parts.length === 3) {
-              const day = parseInt(parts[0], 10);
-              const month = parseInt(parts[1], 10) - 1;
-              const year = parseInt(parts[2], 10);
-              const d = new Date(year, month, day);
-              if (!isNaN(d.getTime())) return d;
-            }
-          }
-          return new Date(datestr);
-        },
+        minDate: editingBlockId ? undefined : "today",
+        parseDate: parseDMY,
         onChange: (selectedDates: any[], dateStr: string) => {
           setStartDate(dateStr);
-          if (activeEndFp && selectedDates.length > 0) {
-            const nextDay = new Date(selectedDates[0]);
-            nextDay.setDate(nextDay.getDate() + 1);
-            activeEndFp.set("minDate", nextDay);
+          if (endFpRef.current && selectedDates.length > 0) {
+            endFpRef.current.set("minDate", selectedDates[0]);
+            if (endFpRef.current.selectedDates[0] && endFpRef.current.selectedDates[0] < selectedDates[0]) {
+              endFpRef.current.setDate(selectedDates[0], true);
+            }
           }
-        }
+        },
       });
 
-      activeEndFp = fp("#endDate", {
+      const activeEndFp = fp(endInputRef.current, {
         altInput: true,
         altFormat: "d/m/Y",
         dateFormat: "Y-m-d",
         allowInput: true,
         defaultDate: endDate || undefined,
-        minDate: startDate || "today",
-        parseDate: (datestr) => {
-          if (datestr && datestr.includes("/")) {
-            const parts = datestr.split("/");
-            if (parts.length === 3) {
-              const day = parseInt(parts[0], 10);
-              const month = parseInt(parts[1], 10) - 1;
-              const year = parseInt(parts[2], 10);
-              const d = new Date(year, month, day);
-              if (!isNaN(d.getTime())) return d;
-            }
-          }
-          return new Date(datestr);
-        },
-        onChange: (selectedDates: any[], dateStr: string) => {
+        minDate: startDate || (editingBlockId ? undefined : "today"),
+        parseDate: parseDMY,
+        onChange: (_selectedDates: any[], dateStr: string) => {
           setEndDate(dateStr);
-        }
+        },
       });
 
-      setStartFp(activeStartFp);
-      setEndFp(activeEndFp);
+      startFpRef.current = activeStartFp;
+      endFpRef.current = activeEndFp;
 
-      // Auto-slash helper for typed date inputs
-      const setupAutoSlash = (element: HTMLInputElement, fpInstance: any) => {
-        if (!element) return;
-        element.addEventListener("input", function (e: any) {
-          let value = e.target.value;
-          let clean = value.replace(/\D/g, "");
-          if (clean.length > 8) {
-            clean = clean.slice(0, 8);
-          }
-          let formatted = "";
-          if (clean.length > 0) {
-            formatted += clean.slice(0, 2);
-          }
-          if (clean.length > 2) {
-            formatted += "/" + clean.slice(2, 4);
-          }
-          if (clean.length > 4) {
-            formatted += "/" + clean.slice(4, 8);
-          }
-          e.target.value = formatted;
-
-          // If a complete valid date is entered (10 chars), sync it to Flatpickr
-          if (formatted.length === 10) {
-            const parts = formatted.split("/");
-            const day = parseInt(parts[0], 10);
-            const month = parseInt(parts[1], 10) - 1;
-            const year = parseInt(parts[2], 10);
-            const d = new Date(year, month, day);
-            if (!isNaN(d.getTime()) && year >= 2020) {
-              fpInstance.setDate(d, true); // true triggers the onChange event
-            }
-          }
-        });
-      };
-
-      if (activeStartFp && activeStartFp.altInput) {
+      if (activeStartFp.altInput) {
+        activeStartFp.altInput.className =
+          "w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-4 py-2.5 text-slate-800 outline-none focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-100 transition-all duration-200";
+        activeStartFp.altInput.placeholder = "dd/mm/yyyy";
         setupAutoSlash(activeStartFp.altInput, activeStartFp);
       }
-      if (activeEndFp && activeEndFp.altInput) {
+      if (activeEndFp.altInput) {
+        activeEndFp.altInput.className =
+          "w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-4 py-2.5 text-slate-800 outline-none focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-100 transition-all duration-200";
+        activeEndFp.altInput.placeholder = "dd/mm/yyyy";
         setupAutoSlash(activeEndFp.altInput, activeEndFp);
       }
     });
 
     return () => {
-      if (activeStartFp) activeStartFp.destroy();
-      if (activeEndFp) activeEndFp.destroy();
+      cancelled = true;
+      if (startFpRef.current) {
+        startFpRef.current.destroy();
+        startFpRef.current = null;
+      }
+      if (endFpRef.current) {
+        endFpRef.current.destroy();
+        endFpRef.current = null;
+      }
     };
-  }, []);
+  }, [isDrawerOpen, editingBlockId]);
 
-  // Sync React state changes (e.g. form clearing, edit selection) back to Flatpickr instances
+  // Sync programmatic state changes back to open Flatpickr instances
   useEffect(() => {
-    if (startFp) startFp.setDate(startDate || "", false);
-    if (endFp) endFp.setDate(endDate || "", false);
-  }, [startDate, endDate, startFp, endFp]);
+    if (isDrawerOpen) {
+      if (startFpRef.current && startDate) startFpRef.current.setDate(startDate, false);
+      if (endFpRef.current && endDate) endFpRef.current.setDate(endDate, false);
+    }
+  }, [startDate, endDate, isDrawerOpen]);
+
+  // Helpers
+  const getDatePart = (iso: string) => (iso ? iso.substring(0, 10) : "");
+
+  const getDurationDays = (startIso: string, endIso: string) => {
+    const s = getDatePart(startIso);
+    const e = getDatePart(endIso);
+    if (!s || !e) return 1;
+    const [sY, sM, sD] = s.split("-").map(Number);
+    const [eY, eM, eD] = e.split("-").map(Number);
+    const diff = Date.UTC(eY, eM - 1, eD) - Date.UTC(sY, sM - 1, sD);
+    return Math.max(1, Math.round(diff / (1000 * 60 * 60 * 24)) + 1);
+  };
+
+  const getBlockStatus = (block: any): "ongoing" | "upcoming" | "past" => {
+    const s = getDatePart(block.startDate);
+    const e = getDatePart(block.endDate);
+    if (todayStr >= s && todayStr <= e) return "ongoing";
+    if (s > todayStr) return "upcoming";
+    return "past";
+  };
+
+  const formatDateUTC = (iso: string, opts: Intl.DateTimeFormatOptions) =>
+    new Date(iso).toLocaleDateString("en-US", { timeZone: "UTC", ...opts });
+
+  const openCreateDrawer = (prefillDate?: string) => {
+    setError("");
+    setEditingBlockId(null);
+    const base = prefillDate || getLocalDateString();
+    setStartDate(base);
+    setEndDate(base);
+    setRoomType("All");
+    setReason("");
+    setIsDrawerOpen(true);
+  };
+
+  const openEditDrawer = (block: any) => {
+    setError("");
+    setEditingBlockId(block.id || block._id);
+    setStartDate(getDatePart(block.startDate));
+    setEndDate(getDatePart(block.endDate));
+    setRoomType(block.roomType || "All");
+    setReason(block.reason || "");
+    setIsDrawerOpen(true);
+  };
+
+  const closeDrawer = () => {
+    setIsDrawerOpen(false);
+    setEditingBlockId(null);
+    setError("");
+  };
 
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -205,16 +301,16 @@ export default function BlockedDatesManagement() {
     try {
       const url = "/api/blocked-dates";
       const method = editingBlockId ? "PUT" : "POST";
-      const bodyPayload = editingBlockId 
+      const bodyPayload = editingBlockId
         ? { id: editingBlockId, startDate, endDate, roomType, reason }
         : { startDate, endDate, roomType, reason };
 
       const res = await fetch(url, {
         method,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(bodyPayload)
+        body: JSON.stringify(bodyPayload),
       });
-      
+
       const data = await res.json();
       if (data.success) {
         setSuccess(editingBlockId ? "Date block updated successfully!" : "Date block saved successfully!");
@@ -223,6 +319,7 @@ export default function BlockedDatesManagement() {
         setReason("");
         setRoomType("All");
         setEditingBlockId(null);
+        setIsDrawerOpen(false);
         fetchBlocks();
       } else {
         setError(data.error || "Failed to block dates.");
@@ -244,7 +341,7 @@ export default function BlockedDatesManagement() {
       onConfirm: async () => {
         try {
           const res = await fetch(`/api/blocked-dates?id=${id}`, {
-            method: "DELETE"
+            method: "DELETE",
           });
           const data = await res.json();
           if (data.success) {
@@ -255,336 +352,1113 @@ export default function BlockedDatesManagement() {
         } catch {
           alert("Network error unblocking dates");
         }
-      }
+      },
     });
   };
 
+  // KPI metrics
+  const stats = useMemo(() => {
+    const entireHotel = blocks.filter((b) => b.roomType === "All").length;
+    const roomSpecific = blocks.length - entireHotel;
+    const ongoing = blocks.filter((b) => getBlockStatus(b) === "ongoing").length;
+    const upcoming = blocks.filter((b) => getBlockStatus(b) === "upcoming").length;
+    const totalDays = blocks.reduce((acc, b) => acc + getDurationDays(b.startDate, b.endDate), 0);
+    return { total: blocks.length, entireHotel, roomSpecific, ongoing, upcoming, totalDays };
+  }, [blocks, todayStr]);
+
+  // Scope counts for filter chips
+  const scopeCounts = useMemo(() => {
+    const counts: Record<string, number> = {
+      ALL_SCOPES: blocks.length,
+      All: 0,
+      Standard: 0,
+      Deluxe: 0,
+      "Super Deluxe": 0,
+      Suite: 0,
+    };
+    blocks.forEach((b) => {
+      if (counts[b.roomType] !== undefined) counts[b.roomType] += 1;
+    });
+    return counts;
+  }, [blocks]);
+
+  // Filtered blocks
+  const filteredBlocks = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return blocks.filter((b) => {
+      if (scopeFilter !== "ALL_SCOPES" && b.roomType !== scopeFilter) return false;
+      if (!q) return true;
+      const startLabel = formatDateUTC(b.startDate, { month: "short", day: "numeric", year: "numeric" }).toLowerCase();
+      const endLabel = formatDateUTC(b.endDate, { month: "short", day: "numeric", year: "numeric" }).toLowerCase();
+      const scopeLabel = b.roomType === "All" ? "entire hotel all rooms" : `${b.roomType} rooms`.toLowerCase();
+      const noteLabel = (b.reason || "").toLowerCase();
+      return (
+        startLabel.includes(q) ||
+        endLabel.includes(q) ||
+        scopeLabel.includes(q) ||
+        noteLabel.includes(q)
+      );
+    });
+  }, [blocks, scopeFilter, searchQuery]);
+
+  // Group filtered blocks chronologically by Month Year
+  const groupedByMonth = useMemo(() => {
+    const groups: { key: string; label: string; items: any[] }[] = [];
+    const map = new Map<string, { key: string; label: string; items: any[] }>();
+    filteredBlocks.forEach((b) => {
+      const s = getDatePart(b.startDate);
+      const key = s.slice(0, 7); // YYYY-MM
+      if (!map.has(key)) {
+        const label = formatDateUTC(b.startDate, { month: "long", year: "numeric" });
+        const group = { key, label, items: [] };
+        map.set(key, group);
+        groups.push(group);
+      }
+      map.get(key)!.items.push(b);
+    });
+    return groups;
+  }, [filteredBlocks]);
+
+  // Calendar grid data
+  const calendarDays = useMemo(() => {
+    const year = calendarMonth.getFullYear();
+    const month = calendarMonth.getMonth();
+    const firstDayOfWeek = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const cells: ({ dateStr: string; day: number; blocks: any[] } | null)[] = [];
+
+    for (let i = 0; i < firstDayOfWeek; i++) {
+      cells.push(null);
+    }
+
+    for (let day = 1; day <= daysInMonth; day++) {
+      const dateStr = `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      const dayBlocks = filteredBlocks.filter((b) => {
+        const s = getDatePart(b.startDate);
+        const e = getDatePart(b.endDate);
+        return dateStr >= s && dateStr <= e;
+      });
+      cells.push({ dateStr, day, blocks: dayBlocks });
+    }
+    return cells;
+  }, [calendarMonth, filteredBlocks]);
+
+  const selectedDayBlocks = useMemo(() => {
+    if (!selectedCalendarDay) return [];
+    return filteredBlocks.filter((b) => {
+      const s = getDatePart(b.startDate);
+      const e = getDatePart(b.endDate);
+      return selectedCalendarDay >= s && selectedCalendarDay <= e;
+    });
+  }, [selectedCalendarDay, filteredBlocks]);
+
+  const drawerDuration = useMemo(() => {
+    if (!startDate || !endDate || startDate > endDate) return null;
+    return getDurationDays(startDate, endDate);
+  }, [startDate, endDate]);
+
   return (
     <div className="space-y-6 animate-fadeIn text-slate-700">
-      {/* Header */}
-      <div className="flex flex-col gap-1">
-        <h1 
-          className="text-2xl md:text-3xl font-bold flex items-center gap-2.5"
-          style={{ 
-            fontFamily: "Georgia, serif",
-            background: "linear-gradient(135deg, #0D1B4A, #1D4ED8)",
-            WebkitBackgroundClip: "text",
-            WebkitTextFillColor: "transparent",
-            backgroundClip: "text"
+      {/* ── Top Command Header ── */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div className="flex flex-col gap-1">
+          <h1
+            className="text-2xl md:text-3xl font-bold flex items-center gap-2.5"
+            style={{
+              fontFamily: "Georgia, serif",
+              background: "linear-gradient(135deg, #0D1B4A, #1D4ED8)",
+              WebkitBackgroundClip: "text",
+              WebkitTextFillColor: "transparent",
+              backgroundClip: "text",
+            }}
+          >
+            <CalendarOff className="h-6 w-6 shrink-0" style={{ color: "#DC2626" }} />
+            <span>Date & Room Blocker</span>
+          </h1>
+          <p className="text-xs md:text-sm" style={{ color: "#64748B" }}>
+            Disable check-ins for specific dates when rooms are fully booked or undergoing maintenance.
+          </p>
+        </div>
+
+        <button
+          onClick={() => openCreateDrawer()}
+          className="inline-flex items-center justify-center gap-2 rounded-xl font-semibold px-5 py-3 text-xs tracking-wider uppercase transition cursor-pointer text-white shrink-0 active:scale-95"
+          style={{
+            background: "linear-gradient(135deg, #1E3A8A 0%, #DC2626 100%)",
+            boxShadow: "0 4px 14px rgba(30,58,138,0.22)",
+          }}
+          onMouseEnter={(e) => {
+            (e.currentTarget as HTMLElement).style.filter = "brightness(1.08)";
+          }}
+          onMouseLeave={(e) => {
+            (e.currentTarget as HTMLElement).style.filter = "none";
           }}
         >
-          <CalendarOff className="h-6 w-6 shrink-0" style={{ color: "#DC2626" }} />
-          <span>Date & Room Blocker</span>
-        </h1>
-        <p className="text-xs md:text-sm" style={{ color: "#64748B" }}>
-          Disable check-ins for specific dates when rooms are fully booked or undergoing maintenance.
-        </p>
+          <Plus className="h-4 w-4" />
+          <span>New Date Block</span>
+        </button>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-3">
-        {/* Add Block Form Card */}
-        <div 
-          id="block-form-card" 
-          className="rounded-2xl p-6 space-y-5 self-start scroll-mt-20"
-          style={{ 
-            background: "white",
-            border: "1px solid rgba(29,78,216,0.1)",
-            boxShadow: "0 4px 20px rgba(13,27,74,0.06)"
+      {/* Inline Success Toast */}
+      {success && (
+        <div
+          className="rounded-xl border px-4 py-3 flex items-center justify-between gap-3 text-xs font-medium animate-fadeIn"
+          style={{
+            borderColor: "rgba(5,150,105,0.25)",
+            background: "rgba(5,150,105,0.06)",
+            color: "#059669",
           }}
         >
-          <h2 
-            className="text-base font-bold flex items-center gap-2 pb-3 border-b"
-            style={{ color: "#0F172A", fontFamily: "Georgia, serif", borderColor: "#F1F5F9" }}
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span>{success}</span>
+          </div>
+          <button
+            onClick={() => setSuccess("")}
+            className="text-emerald-600/70 hover:text-emerald-700 cursor-pointer"
           >
-            {editingBlockId ? (
-              <Pencil className="h-4.5 w-4.5" style={{ color: "#DC2626" }} />
-            ) : (
-              <Plus className="h-4.5 w-4.5" style={{ color: "#1D4ED8" }} />
-            )}
-            <span>{editingBlockId ? "Edit Date Block" : "Create Date Block"}</span>
-          </h2>
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
-          <form onSubmit={handleFormSubmit} className="space-y-4 text-xs">
-            {error && (
-              <div 
-                className="rounded-xl border p-3.5 flex items-center gap-2"
-                style={{ borderColor: "rgba(220,38,38,0.2)", background: "rgba(220,38,38,0.05)", color: "#DC2626" }}
-              >
-                <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>{error}</span>
-              </div>
-            )}
+      {/* ── KPI Summary Strip ── */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div
+          className="rounded-2xl p-4 flex items-center justify-between"
+          style={{
+            background: "white",
+            border: "1px solid rgba(29,78,216,0.1)",
+            boxShadow: "0 4px 20px rgba(13,27,74,0.05)",
+          }}
+        >
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Active Blocks</p>
+            <p className="text-2xl font-bold mt-1" style={{ color: "#0F172A", fontFamily: "Georgia, serif" }}>
+              {stats.total}
+            </p>
+            <p className="text-[10px] text-slate-400 mt-0.5">
+              {stats.ongoing > 0 ? `${stats.ongoing} ongoing · ` : ""}
+              {stats.upcoming} upcoming
+            </p>
+          </div>
+          <div
+            className="h-10 w-10 rounded-xl flex items-center justify-center shrink-0"
+            style={{ background: "rgba(29,78,216,0.08)", color: "#1D4ED8" }}
+          >
+            <CalendarOff className="h-5 w-5" />
+          </div>
+        </div>
 
-            {success && (
-              <div 
-                className="rounded-xl border p-3.5 flex items-center gap-2"
-                style={{ borderColor: "rgba(5,150,105,0.2)", background: "rgba(5,150,105,0.05)", color: "#059669" }}
-              >
-                <span>{success}</span>
-              </div>
-            )}
+        <div
+          className="rounded-2xl p-4 flex items-center justify-between"
+          style={{
+            background: "white",
+            border: "1px solid rgba(220,38,38,0.14)",
+            boxShadow: "0 4px 20px rgba(13,27,74,0.05)",
+          }}
+        >
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Entire Hotel</p>
+            <p className="text-2xl font-bold mt-1" style={{ color: "#DC2626", fontFamily: "Georgia, serif" }}>
+              {stats.entireHotel}
+            </p>
+            <p className="text-[10px] text-slate-400 mt-0.5">Full property locks</p>
+          </div>
+          <div
+            className="h-10 w-10 rounded-xl flex items-center justify-center shrink-0"
+            style={{ background: "rgba(220,38,38,0.08)", color: "#DC2626" }}
+          >
+            <Building2 className="h-5 w-5" />
+          </div>
+        </div>
 
-            {/* Start Date */}
-            <div>
-              <label 
-                className="block text-[10px] uppercase tracking-wider mb-2 font-bold"
-                style={{ color: "#1E3A8A" }}
-              >
-                Start Date (Check-In)
-              </label>
-              <div className="relative">
-                <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-455 pointer-events-none" style={{ color: "var(--hd-gray-400)" }} />
-                <input
-                  type="text"
-                  id="startDate"
-                  required
-                  placeholder="dd/mm/yyyy"
-                  style={{ display: "none" }}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-4 py-2.5 text-slate-800 outline-none focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-100 transition-all duration-200"
-                />
-              </div>
-            </div>
+        <div
+          className="rounded-2xl p-4 flex items-center justify-between"
+          style={{
+            background: "white",
+            border: "1px solid rgba(29,78,216,0.1)",
+            boxShadow: "0 4px 20px rgba(13,27,74,0.05)",
+          }}
+        >
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Room-Specific</p>
+            <p className="text-2xl font-bold mt-1" style={{ color: "#1E3A8A", fontFamily: "Georgia, serif" }}>
+              {stats.roomSpecific}
+            </p>
+            <p className="text-[10px] text-slate-400 mt-0.5">Partial inventory blocks</p>
+          </div>
+          <div
+            className="h-10 w-10 rounded-xl flex items-center justify-center shrink-0"
+            style={{ background: "rgba(30,58,138,0.08)", color: "#1E3A8A" }}
+          >
+            <BedDouble className="h-5 w-5" />
+          </div>
+        </div>
 
-            {/* End Date */}
-            <div>
-              <label 
-                className="block text-[10px] uppercase tracking-wider mb-2 font-bold"
-                style={{ color: "#1E3A8A" }}
-              >
-                End Date (Check-Out)
-              </label>
-              <div className="relative">
-                <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-455 pointer-events-none" style={{ color: "var(--hd-gray-400)" }} />
-                <input
-                  type="text"
-                  id="endDate"
-                  required
-                  placeholder="dd/mm/yyyy"
-                  style={{ display: "none" }}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-4 py-2.5 text-slate-800 outline-none focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-100 transition-all duration-200"
-                />
-              </div>
-            </div>
+        <div
+          className="rounded-2xl p-4 flex items-center justify-between"
+          style={{
+            background: "white",
+            border: "1px solid rgba(29,78,216,0.1)",
+            boxShadow: "0 4px 20px rgba(13,27,74,0.05)",
+          }}
+        >
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Days Covered</p>
+            <p className="text-2xl font-bold mt-1" style={{ color: "#0D1B4A", fontFamily: "Georgia, serif" }}>
+              {stats.totalDays}
+            </p>
+            <p className="text-[10px] text-slate-400 mt-0.5">Total blocked room-days</p>
+          </div>
+          <div
+            className="h-10 w-10 rounded-xl flex items-center justify-center shrink-0"
+            style={{ background: "rgba(13,27,74,0.06)", color: "#0D1B4A" }}
+          >
+            <CalendarDays className="h-5 w-5" />
+          </div>
+        </div>
+      </div>
 
-            {/* Block Scope / Room Type */}
-            <div>
-              <label 
-                className="block text-[10px] uppercase tracking-wider mb-2 font-bold"
-                style={{ color: "#1E3A8A" }}
-              >
-                Scope / Room Type
-              </label>
-              <div className="relative">
-                <Layers className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-455 pointer-events-none" style={{ color: "var(--hd-gray-400)" }} />
-                <select
-                  value={roomType}
-                  onChange={(e) => setRoomType(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-10 py-2.5 text-slate-800 outline-none focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-100 transition-all duration-200 cursor-pointer appearance-none"
+      {/* ── Control Toolbar (Scope Filter Pills + Search + View Switcher) ── */}
+      <div
+        className="rounded-2xl p-4 space-y-3"
+        style={{
+          background: "white",
+          border: "1px solid rgba(29,78,216,0.1)",
+          boxShadow: "0 4px 20px rgba(13,27,74,0.05)",
+        }}
+      >
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+          {/* Scope Pills */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[
+              { key: "ALL_SCOPES" as ScopeFilter, label: "All Scopes" },
+              { key: "All" as ScopeFilter, label: "Entire Hotel" },
+              { key: "Standard" as ScopeFilter, label: "Standard" },
+              { key: "Deluxe" as ScopeFilter, label: "Deluxe" },
+              { key: "Super Deluxe" as ScopeFilter, label: "Super Deluxe" },
+              { key: "Suite" as ScopeFilter, label: "Suite" },
+            ].map((pill) => {
+              const active = scopeFilter === pill.key;
+              const isHotel = pill.key === "All";
+              const count = scopeCounts[pill.key] || 0;
+              return (
+                <button
+                  key={pill.key}
+                  onClick={() => setScopeFilter(pill.key)}
+                  className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-semibold transition cursor-pointer border"
+                  style={
+                    active
+                      ? {
+                          background: isHotel ? "#DC2626" : "#1E3A8A",
+                          borderColor: isHotel ? "#DC2626" : "#1E3A8A",
+                          color: "white",
+                          boxShadow: isHotel
+                            ? "0 2px 8px rgba(220,38,38,0.22)"
+                            : "0 2px 8px rgba(30,58,138,0.22)",
+                        }
+                      : {
+                          background: "#F8FAFC",
+                          borderColor: "#E2E8F0",
+                          color: "#475569",
+                        }
+                  }
                 >
-                  <option value="All">Entire Hotel (All Rooms)</option>
-                  <option value="Standard">Standard Rooms Only</option>
-                  <option value="Deluxe">Deluxe Rooms Only</option>
-                  <option value="Super Deluxe">Super Deluxe Rooms Only</option>
-                  <option value="Suite">Suite Rooms Only</option>
-                </select>
-                <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-slate-400 font-sans text-xs">▼</div>
+                  <span>{pill.label}</span>
+                  <span
+                    className="rounded-full px-1.5 py-0.2 text-[9px] font-bold"
+                    style={
+                      active
+                        ? { background: "rgba(255,255,255,0.22)", color: "white" }
+                        : { background: "#E2E8F0", color: "#475569" }
+                    }
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Right Controls: Search + View Switcher */}
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+            <div className="relative flex-1 sm:w-56">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search date, scope, note..."
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-8 py-2 text-xs text-slate-700 outline-none focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-100 transition"
+              />
+              {searchQuery && (
+                <button
+                  onClick={() => setSearchQuery("")}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1 shrink-0">
+              <button
+                onClick={() => setViewMode("timeline")}
+                className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-semibold transition cursor-pointer"
+                style={
+                  viewMode === "timeline"
+                    ? { background: "white", color: "#1E3A8A", boxShadow: "0 1px 4px rgba(13,27,74,0.08)" }
+                    : { color: "#64748B" }
+                }
+              >
+                <LayoutList className="h-3.5 w-3.5" />
+                <span>Timeline</span>
+              </button>
+              <button
+                onClick={() => setViewMode("calendar")}
+                className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-semibold transition cursor-pointer"
+                style={
+                  viewMode === "calendar"
+                    ? { background: "white", color: "#1E3A8A", boxShadow: "0 1px 4px rgba(13,27,74,0.08)" }
+                    : { color: "#64748B" }
+                }
+              >
+                <CalendarDays className="h-3.5 w-3.5" />
+                <span>Calendar</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* ── Main Content Stage ── */}
+      {loading ? (
+        <div
+          className="rounded-2xl p-20 text-center"
+          style={{
+            background: "white",
+            border: "1px solid rgba(29,78,216,0.1)",
+            boxShadow: "0 4px 20px rgba(13,27,74,0.05)",
+          }}
+        >
+          <div
+            className="relative mx-auto mb-4 h-10 w-10 animate-spin rounded-full border-2 border-transparent"
+            style={{ borderTopColor: "#DC2626", borderRightColor: "#1D4ED8" }}
+          />
+          <p className="text-slate-400 text-xs">Loading block schedule...</p>
+        </div>
+      ) : viewMode === "timeline" ? (
+        /* ── TIMELINE CARDS VIEW (Grouped by Month) ── */
+        filteredBlocks.length === 0 ? (
+          <div
+            className="rounded-2xl p-16 text-center space-y-3"
+            style={{
+              background: "white",
+              border: "1px dashed #CBD5E1",
+            }}
+          >
+            <div
+              className="mx-auto h-12 w-12 rounded-2xl flex items-center justify-center"
+              style={{ background: "rgba(29,78,216,0.06)", color: "#1D4ED8" }}
+            >
+              <CalendarOff className="h-6 w-6" />
+            </div>
+            <p className="text-sm font-semibold text-slate-700" style={{ fontFamily: "Georgia, serif" }}>
+              {blocks.length === 0 ? "No active date blocks" : "No blocks match your filters"}
+            </p>
+            <p className="text-xs text-slate-400 max-w-sm mx-auto">
+              {blocks.length === 0
+                ? "All room categories are currently open for public booking. Create a date block whenever you need to lock inventory."
+                : "Try clearing your search term or switching back to All Scopes."}
+            </p>
+            <div className="pt-2">
+              {blocks.length === 0 ? (
+                <button
+                  onClick={() => openCreateDrawer()}
+                  className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+                  style={{ background: "linear-gradient(135deg, #1E3A8A 0%, #DC2626 100%)" }}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Create First Block</span>
+                </button>
+              ) : (
+                <button
+                  onClick={() => {
+                    setScopeFilter("ALL_SCOPES");
+                    setSearchQuery("");
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 px-4 py-2 text-xs font-semibold text-slate-700 cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Reset Filters</span>
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-7">
+            {groupedByMonth.map((group) => (
+              <section key={group.key} className="space-y-3">
+                {/* Month Divider Header */}
+                <div className="flex items-center gap-3">
+                  <span
+                    className="inline-flex items-center gap-2 rounded-full px-3.5 py-1 text-xs font-bold border"
+                    style={{
+                      fontFamily: "Georgia, serif",
+                      background: "white",
+                      color: "#0D1B4A",
+                      borderColor: "rgba(29,78,216,0.14)",
+                      boxShadow: "0 2px 8px rgba(13,27,74,0.04)",
+                    }}
+                  >
+                    <Calendar className="h-3.5 w-3.5" style={{ color: "#1D4ED8" }} />
+                    {group.label}
+                  </span>
+                  <div className="h-px flex-1" style={{ background: "rgba(29,78,216,0.12)" }} />
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    {group.items.length} {group.items.length === 1 ? "Block" : "Blocks"}
+                  </span>
+                </div>
+
+                {/* Month Block Cards */}
+                <div className="relative pl-4 sm:pl-6 space-y-3">
+                  {/* Vertical Timeline Spine */}
+                  <div
+                    className="absolute left-[7px] sm:left-[11px] top-3 bottom-3 w-[2px] rounded-full"
+                    style={{ background: "linear-gradient(to bottom, rgba(29,78,216,0.25), rgba(220,38,38,0.18))" }}
+                  />
+
+                  {group.items.map((b) => {
+                    const isAll = b.roomType === "All";
+                    const duration = getDurationDays(b.startDate, b.endDate);
+                    const status = getBlockStatus(b);
+                    const startDayNum = formatDateUTC(b.startDate, { day: "2-digit" });
+                    const startMon = formatDateUTC(b.startDate, { month: "short" });
+                    const endFull = formatDateUTC(b.endDate, { month: "short", day: "numeric", year: "numeric" });
+                    const startFull = formatDateUTC(b.startDate, { month: "short", day: "numeric", year: "numeric" });
+
+                    return (
+                      <div key={b.id || b._id} className="relative group">
+                        {/* Timeline Dot */}
+                        <span
+                          className="absolute -left-[15px] sm:-left-[19px] top-1/2 -translate-y-1/2 h-3 w-3 rounded-full border-2 border-white shadow-sm transition-transform group-hover:scale-125"
+                          style={{ background: isAll ? "#DC2626" : "#1D4ED8" }}
+                        />
+
+                        {/* Schedule Ticket Card */}
+                        <div
+                          onClick={() => setSelectedPreviewBlock(b)}
+                          className="relative overflow-hidden rounded-2xl bg-white border transition-all duration-200 cursor-pointer hover:translate-x-0.5 flex flex-col md:flex-row md:items-center gap-4 p-4 sm:p-5"
+                          style={{
+                            borderColor: "rgba(29,78,216,0.1)",
+                            boxShadow: "0 4px 18px rgba(13,27,74,0.05)",
+                          }}
+                        >
+                          {/* Left Color Accent Strip */}
+                          <div
+                            className="absolute left-0 top-0 bottom-0 w-1.5"
+                            style={{ background: isAll ? "#DC2626" : "#1D4ED8" }}
+                          />
+
+                          {/* Date Tile */}
+                          <div className="flex items-center gap-3.5 pl-2 md:w-64 shrink-0">
+                            <div
+                              className="h-14 w-14 rounded-xl flex flex-col items-center justify-center shrink-0 border"
+                              style={{
+                                background: isAll ? "rgba(220,38,38,0.05)" : "rgba(29,78,216,0.05)",
+                                borderColor: isAll ? "rgba(220,38,38,0.18)" : "rgba(29,78,216,0.18)",
+                              }}
+                            >
+                              <span
+                                className="text-[9px] font-bold uppercase tracking-wider leading-none"
+                                style={{ color: isAll ? "#DC2626" : "#1D4ED8" }}
+                              >
+                                {startMon}
+                              </span>
+                              <span
+                                className="text-xl font-bold leading-tight mt-0.5"
+                                style={{ color: "#0F172A", fontFamily: "Georgia, serif" }}
+                              >
+                                {startDayNum}
+                              </span>
+                            </div>
+
+                            <div className="min-w-0">
+                              <div className="text-sm font-bold text-slate-800 truncate">{startFull}</div>
+                              <div className="text-[11px] text-slate-400 mt-0.5 truncate">
+                                {duration === 1 ? "Single-day block" : `to ${endFull}`}
+                              </div>
+                              <span
+                                className="inline-flex items-center rounded-md px-2 py-0.5 text-[10px] font-bold mt-1.5"
+                                style={{ background: "#F1F5F9", color: "#334155" }}
+                              >
+                                {duration} {duration === 1 ? "Day" : "Days"}
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Middle Info: Scope, Status & Reason */}
+                          <div className="flex-1 min-w-0 pl-2 md:pl-0 md:border-l md:border-slate-100 md:pl-5 space-y-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[9px] font-bold uppercase tracking-wider"
+                                style={{
+                                  background: isAll ? "rgba(220,38,38,0.06)" : "rgba(29,78,216,0.06)",
+                                  color: isAll ? "#DC2626" : "#1D4ED8",
+                                  borderColor: isAll ? "rgba(220,38,38,0.18)" : "rgba(29,78,216,0.18)",
+                                }}
+                              >
+                                {isAll ? <Building2 className="h-3 w-3" /> : <BedDouble className="h-3 w-3" />}
+                                {isAll ? "Entire Hotel" : `${b.roomType} Rooms`}
+                              </span>
+
+                              <span
+                                className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider"
+                                style={
+                                  status === "ongoing"
+                                    ? { background: "rgba(220,38,38,0.1)", color: "#B91C1C" }
+                                    : status === "upcoming"
+                                    ? { background: "rgba(5,150,105,0.08)", color: "#059669" }
+                                    : { background: "#F1F5F9", color: "#64748B" }
+                                }
+                              >
+                                <span
+                                  className="h-1.5 w-1.5 rounded-full"
+                                  style={{
+                                    background:
+                                      status === "ongoing" ? "#DC2626" : status === "upcoming" ? "#059669" : "#94A3B8",
+                                  }}
+                                />
+                                {status === "ongoing" ? "Active Now" : status === "upcoming" ? "Upcoming" : "Past"}
+                              </span>
+                            </div>
+
+                            <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">
+                              {b.reason ? (
+                                b.reason
+                              ) : (
+                                <span className="text-slate-400">No administrative notes added</span>
+                              )}
+                            </p>
+                          </div>
+
+                          {/* Right Actions */}
+                          <div
+                            className="flex items-center gap-1.5 pl-2 md:pl-0 shrink-0 self-end md:self-center"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              onClick={() => setSelectedPreviewBlock(b)}
+                              className="rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 p-2 transition cursor-pointer"
+                              title="View block details"
+                            >
+                              <Eye className="h-4 w-4" />
+                            </button>
+                            <button
+                              onClick={() => openEditDrawer(b)}
+                              className="rounded-xl border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-700 text-slate-600 p-2 transition cursor-pointer"
+                              title="Edit date block"
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </button>
+                            <button
+                              onClick={() => handleRemoveBlock(b.id || b._id)}
+                              className="rounded-xl border border-slate-200 bg-slate-50 hover:bg-red-50 hover:border-red-200 hover:text-red-600 text-slate-600 p-2 transition cursor-pointer"
+                              title="Lift date block"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
+          </div>
+        )
+      ) : (
+        /* ── MONTHLY CALENDAR MATRIX VIEW ── */
+        <div className="grid gap-5 lg:grid-cols-3">
+          <div
+            className="rounded-2xl p-5 lg:col-span-2 space-y-4"
+            style={{
+              background: "white",
+              border: "1px solid rgba(29,78,216,0.1)",
+              boxShadow: "0 4px 20px rgba(13,27,74,0.05)",
+            }}
+          >
+            {/* Calendar Header */}
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
+              <h2 className="text-base font-bold" style={{ fontFamily: "Georgia, serif", color: "#0D1B4A" }}>
+                {calendarMonth.toLocaleDateString("en-US", { month: "long", year: "numeric" })}
+              </h2>
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => {
+                    const now = new Date();
+                    setCalendarMonth(new Date(now.getFullYear(), now.getMonth(), 1));
+                    setSelectedCalendarDay(todayStr);
+                  }}
+                  className="rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 cursor-pointer"
+                >
+                  Today
+                </button>
+                <button
+                  onClick={() =>
+                    setCalendarMonth(new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() - 1, 1))
+                  }
+                  className="rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 p-1.5 text-slate-600 cursor-pointer"
+                  aria-label="Previous month"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <button
+                  onClick={() =>
+                    setCalendarMonth(new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 1))
+                  }
+                  className="rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 p-1.5 text-slate-600 cursor-pointer"
+                  aria-label="Next month"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
               </div>
             </div>
 
-            {/* Notes/Reason */}
-            <div>
-              <label 
-                className="block text-[10px] uppercase tracking-wider mb-2 font-bold"
-                style={{ color: "#1E3A8A" }}
-              >
-                Reason / Note
-              </label>
-              <textarea
-                placeholder="e.g. Peak Season block, maintenance, group booking..."
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                rows={3}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-slate-800 outline-none focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-100 transition-all duration-200 resize-none"
-              />
+            {/* Weekday Header */}
+            <div className="grid grid-cols-7 gap-1.5 text-center text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
+                <div key={d} className="py-1">
+                  {d}
+                </div>
+              ))}
             </div>
 
-            {/* Submit */}
-            <div className="flex gap-2 pt-2">
+            {/* Day Grid */}
+            <div className="grid grid-cols-7 gap-1.5">
+              {calendarDays.map((cell, idx) => {
+                if (!cell) {
+                  return <div key={`empty-${idx}`} className="h-16 sm:h-20 rounded-xl bg-slate-50/40" />;
+                }
+                const hasAllBlock = cell.blocks.some((b) => b.roomType === "All");
+                const hasRoomBlock = cell.blocks.some((b) => b.roomType !== "All");
+                const isSelected = selectedCalendarDay === cell.dateStr;
+                const isToday = cell.dateStr === todayStr;
+
+                return (
+                  <button
+                    key={cell.dateStr}
+                    onClick={() => setSelectedCalendarDay(cell.dateStr)}
+                    className="h-16 sm:h-20 rounded-xl border p-1.5 sm:p-2 text-left flex flex-col justify-between transition cursor-pointer relative"
+                    style={{
+                      background: hasAllBlock
+                        ? "rgba(220,38,38,0.06)"
+                        : hasRoomBlock
+                        ? "rgba(29,78,216,0.06)"
+                        : "#FFFFFF",
+                      borderColor: isSelected
+                        ? "#1E3A8A"
+                        : hasAllBlock
+                        ? "rgba(220,38,38,0.28)"
+                        : hasRoomBlock
+                        ? "rgba(29,78,216,0.25)"
+                        : "#E2E8F0",
+                      boxShadow: isSelected ? "0 0 0 2px rgba(30,58,138,0.18)" : "none",
+                    }}
+                  >
+                    <div className="flex items-center justify-between w-full">
+                      <span
+                        className={`text-xs font-bold ${
+                          isToday ? "rounded-full px-1.5 py-0.5 text-white text-[10px]" : "text-slate-700"
+                        }`}
+                        style={isToday ? { background: "#1E3A8A" } : undefined}
+                      >
+                        {cell.day}
+                      </span>
+                      {cell.blocks.length > 0 && (
+                        <span
+                          className="text-[9px] font-bold rounded-full px-1.5 py-0.2"
+                          style={{
+                            background: hasAllBlock ? "#DC2626" : "#1D4ED8",
+                            color: "white",
+                          }}
+                        >
+                          {cell.blocks.length}
+                        </span>
+                      )}
+                    </div>
+
+                    {cell.blocks.length > 0 && (
+                      <div className="flex items-center gap-1 flex-wrap">
+                        {hasAllBlock && (
+                          <span className="h-1.5 w-full rounded-full" style={{ background: "#DC2626" }} />
+                        )}
+                        {!hasAllBlock && hasRoomBlock && (
+                          <span className="h-1.5 w-full rounded-full" style={{ background: "#1D4ED8" }} />
+                        )}
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Legend */}
+            <div className="flex flex-wrap items-center gap-4 pt-2 border-t border-slate-100 text-[11px] text-slate-500">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-full" style={{ background: "#DC2626" }} />
+                Entire Hotel Blocked
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-full" style={{ background: "#1D4ED8" }} />
+                Room-Specific Block
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-full border border-slate-300 bg-white" />
+                Open for Booking
+              </span>
+            </div>
+          </div>
+
+          {/* Right Side Day Inspector */}
+          <div
+            className="rounded-2xl p-5 space-y-4 self-start"
+            style={{
+              background: "white",
+              border: "1px solid rgba(29,78,216,0.1)",
+              boxShadow: "0 4px 20px rgba(13,27,74,0.05)",
+            }}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Day Inspector</p>
+                <h3 className="text-sm font-bold text-slate-800 mt-0.5" style={{ fontFamily: "Georgia, serif" }}>
+                  {selectedCalendarDay
+                    ? formatDateUTC(selectedCalendarDay + "T00:00:00.000Z", {
+                        weekday: "short",
+                        month: "long",
+                        day: "numeric",
+                        year: "numeric",
+                      })
+                    : "Select a date"}
+                </h3>
+              </div>
+              {selectedCalendarDay && (
+                <button
+                  onClick={() => openCreateDrawer(selectedCalendarDay >= todayStr ? selectedCalendarDay : undefined)}
+                  className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-white cursor-pointer"
+                  style={{ background: "linear-gradient(135deg, #1E3A8A 0%, #DC2626 100%)" }}
+                >
+                  <Plus className="h-3 w-3" />
+                  Block
+                </button>
+              )}
+            </div>
+
+            {!selectedCalendarDay ? (
+              <p className="text-xs text-slate-400 py-8 text-center">
+                Click any date on the calendar to view active restrictions or quickly add a new block.
+              </p>
+            ) : selectedDayBlocks.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 p-6 text-center space-y-2">
+                <p className="text-xs font-semibold text-slate-600">Open for Booking</p>
+                <p className="text-[11px] text-slate-400">No date blocks overlap this day.</p>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {selectedDayBlocks.map((b) => {
+                  const isAll = b.roomType === "All";
+                  return (
+                    <div
+                      key={b.id || b._id}
+                      onClick={() => setSelectedPreviewBlock(b)}
+                      className="rounded-xl border p-3.5 space-y-2 cursor-pointer transition hover:bg-slate-50"
+                      style={{
+                        borderColor: isAll ? "rgba(220,38,38,0.2)" : "rgba(29,78,216,0.2)",
+                        borderLeftWidth: "3px",
+                        borderLeftColor: isAll ? "#DC2626" : "#1D4ED8",
+                      }}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className="inline-flex rounded-full px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider"
+                          style={{
+                            background: isAll ? "rgba(220,38,38,0.08)" : "rgba(29,78,216,0.08)",
+                            color: isAll ? "#DC2626" : "#1D4ED8",
+                          }}
+                        >
+                          {isAll ? "Entire Hotel" : `${b.roomType} Rooms`}
+                        </span>
+                        <span className="text-[10px] font-semibold text-slate-400">
+                          {getDurationDays(b.startDate, b.endDate)}d
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-700 font-medium">
+                        {formatDateUTC(b.startDate, { month: "short", day: "numeric" })} —{" "}
+                        {formatDateUTC(b.endDate, { month: "short", day: "numeric", year: "numeric" })}
+                      </p>
+                      <p className="text-[11px] text-slate-500 line-clamp-2">
+                        {b.reason || "No notes provided"}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ── Slide-Over Drawer (Create / Edit Date Block) ── */}
+      {isDrawerOpen && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end backdrop-blur-sm transition-opacity"
+          style={{ background: "rgba(13, 27, 74, 0.38)" }}
+          onClick={closeDrawer}
+        >
+          <div
+            className="relative w-full max-w-md bg-white h-full shadow-[0_0_50px_rgba(13,27,74,0.22)] flex flex-col animate-fadeIn"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Drawer Header */}
+            <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between">
+              <div>
+                <h2
+                  className="text-lg font-bold flex items-center gap-2"
+                  style={{ color: "#0F172A", fontFamily: "Georgia, serif" }}
+                >
+                  {editingBlockId ? (
+                    <Pencil className="h-4.5 w-4.5" style={{ color: "#DC2626" }} />
+                  ) : (
+                    <Plus className="h-4.5 w-4.5" style={{ color: "#1D4ED8" }} />
+                  )}
+                  <span>{editingBlockId ? "Edit Date Block" : "Create Date Block"}</span>
+                </h2>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Configure check-in restrictions and inventory scope.
+                </p>
+              </div>
               <button
-                type="submit"
-                disabled={submitting}
-                className="flex-1 rounded-xl font-semibold py-3 text-xs tracking-wider uppercase transition cursor-pointer text-white disabled:opacity-50"
-                style={{
-                  background: "linear-gradient(135deg, #1E3A8A 0%, #DC2626 100%)",
-                  boxShadow: "0 2px 10px rgba(30,58,138,0.2)"
-                }}
-                onMouseEnter={(e) => {
-                  (e.currentTarget as HTMLElement).style.filter = "brightness(1.1)";
-                }}
-                onMouseLeave={(e) => {
-                  (e.currentTarget as HTMLElement).style.filter = "none";
-                }}
+                onClick={closeDrawer}
+                className="rounded-xl p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition cursor-pointer"
               >
-                {submitting ? "Processing..." : (editingBlockId ? "Update Block" : "Block Dates")}
+                <X className="h-5 w-5" />
               </button>
-              {editingBlockId && (
+            </div>
+
+            {/* Drawer Form */}
+            <form onSubmit={handleFormSubmit} className="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
+              {error && (
+                <div
+                  className="rounded-xl border p-3.5 flex items-center gap-2"
+                  style={{ borderColor: "rgba(220,38,38,0.2)", background: "rgba(220,38,38,0.05)", color: "#DC2626" }}
+                >
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{error}</span>
+                </div>
+              )}
+
+              {/* Date Range Row */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label
+                    className="block text-[10px] uppercase tracking-wider mb-2 font-bold"
+                    style={{ color: "#1E3A8A" }}
+                  >
+                    Start Date (Check-In)
+                  </label>
+                  <div className="relative">
+                    <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none z-10" />
+                    <input
+                      ref={startInputRef}
+                      type="text"
+                      id="startDate"
+                      required
+                      placeholder="dd/mm/yyyy"
+                      style={{ display: "none" }}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    className="block text-[10px] uppercase tracking-wider mb-2 font-bold"
+                    style={{ color: "#1E3A8A" }}
+                  >
+                    End Date (Check-Out)
+                  </label>
+                  <div className="relative">
+                    <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none z-10" />
+                    <input
+                      ref={endInputRef}
+                      type="text"
+                      id="endDate"
+                      required
+                      placeholder="dd/mm/yyyy"
+                      style={{ display: "none" }}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Duration Preview Pill */}
+              {drawerDuration !== null && (
+                <div
+                  className="rounded-xl border px-3.5 py-2.5 flex items-center justify-between text-[11px]"
+                  style={{
+                    borderColor: "rgba(29,78,216,0.12)",
+                    background: "rgba(29,78,216,0.03)",
+                  }}
+                >
+                  <span className="text-slate-500 font-medium">Selected window duration</span>
+                  <span className="font-bold" style={{ color: "#1E3A8A" }}>
+                    {drawerDuration} {drawerDuration === 1 ? "Day" : "Days"}
+                  </span>
+                </div>
+              )}
+
+              {/* Scope Selector Cards */}
+              <div>
+                <label
+                  className="block text-[10px] uppercase tracking-wider mb-2 font-bold"
+                  style={{ color: "#1E3A8A" }}
+                >
+                  Scope / Room Type
+                </label>
+                <div className="grid grid-cols-1 gap-2">
+                  {ROOM_SCOPE_OPTIONS.map((opt) => {
+                    const Icon = opt.icon;
+                    const active = roomType === opt.value;
+                    const isAll = opt.value === "All";
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setRoomType(opt.value)}
+                        className="rounded-xl border px-3.5 py-2.5 flex items-center justify-between text-left transition cursor-pointer"
+                        style={
+                          active
+                            ? {
+                                background: isAll ? "rgba(220,38,38,0.05)" : "rgba(29,78,216,0.05)",
+                                borderColor: isAll ? "#DC2626" : "#1D4ED8",
+                              }
+                            : {
+                                background: "#F8FAFC",
+                                borderColor: "#E2E8F0",
+                              }
+                        }
+                      >
+                        <div className="flex items-center gap-3">
+                          <div
+                            className="h-8 w-8 rounded-lg flex items-center justify-center shrink-0"
+                            style={{
+                              background: active
+                                ? isAll
+                                  ? "rgba(220,38,38,0.12)"
+                                  : "rgba(29,78,216,0.12)"
+                                : "white",
+                              color: active ? (isAll ? "#DC2626" : "#1D4ED8") : "#64748B",
+                            }}
+                          >
+                            <Icon className="h-4 w-4" />
+                          </div>
+                          <div>
+                            <div className="font-bold text-slate-800 text-xs">{opt.label}</div>
+                            <div className="text-[10px] text-slate-400">{opt.sub}</div>
+                          </div>
+                        </div>
+                        <span
+                          className="h-4 w-4 rounded-full border-2 flex items-center justify-center"
+                          style={{
+                            borderColor: active ? (isAll ? "#DC2626" : "#1D4ED8") : "#CBD5E1",
+                          }}
+                        >
+                          {active && (
+                            <span
+                              className="h-2 w-2 rounded-full"
+                              style={{ background: isAll ? "#DC2626" : "#1D4ED8" }}
+                            />
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Reason / Notes */}
+              <div>
+                <label
+                  className="block text-[10px] uppercase tracking-wider mb-2 font-bold"
+                  style={{ color: "#1E3A8A" }}
+                >
+                  Reason / Note
+                </label>
+                <textarea
+                  placeholder="e.g. Peak Season block, maintenance, group booking..."
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  rows={3}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-slate-800 outline-none focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-100 transition-all duration-200 resize-none"
+                />
+              </div>
+
+              {/* Drawer Footer Buttons */}
+              <div className="pt-3 flex gap-2.5 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={() => {
-                    setEditingBlockId(null);
-                    setStartDate(getLocalDateString());
-                    setEndDate(getLocalDateString());
-                    setReason("");
-                    setRoomType("All");
-                  }}
+                  onClick={closeDrawer}
                   className="rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-semibold px-4 py-3 text-xs tracking-wider uppercase transition cursor-pointer"
                 >
                   Cancel
                 </button>
-              )}
-            </div>
-          </form>
-        </div>
-
-        {/* Active Blocks List panel */}
-        <div 
-          className="rounded-2xl p-6 lg:col-span-2 space-y-5"
-          style={{ 
-            background: "white",
-            border: "1px solid rgba(29,78,216,0.1)",
-            boxShadow: "0 4px 20px rgba(13,27,74,0.06)"
-          }}
-        >
-          <h2 
-            className="text-base font-bold flex items-center gap-2 pb-3 border-b"
-            style={{ color: "#0F172A", fontFamily: "Georgia, serif", borderColor: "#F1F5F9" }}
-          >
-            <CalendarOff className="h-4.5 w-4.5" style={{ color: "#DC2626" }} />
-            <span>Active Block Registry</span>
-          </h2>
-
-          {loading ? (
-            <div className="text-center py-20">
-              <div 
-                className="relative mx-auto mb-4 h-10 w-10 animate-spin rounded-full border-2 border-transparent"
-                style={{ borderTopColor: "#DC2626", borderRightColor: "#1D4ED8" }}
-              />
-              <p className="text-slate-400 text-xs">Querying database...</p>
-            </div>
-          ) : blocks.length === 0 ? (
-            <div className="text-center py-16 text-slate-400 text-xs border-2 border-dashed border-slate-100 rounded-2xl bg-slate-50/50">
-              No date blocks are currently active. All rooms are open for public booking!
-            </div>
-          ) : (
-            <div className="overflow-hidden rounded-xl border border-slate-100 bg-white">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-100 text-[10px] uppercase tracking-wider text-slate-400 font-bold bg-slate-50/70">
-                      <th className="px-6 py-4">Blocked Dates</th>
-                      <th className="px-6 py-4">Block Scope</th>
-                      <th className="px-6 py-4">Reason / Notes</th>
-                      <th className="px-6 py-4"></th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-slate-600">
-                    {blocks.map((b) => (
-                      <tr 
-                        key={b.id || b._id} 
-                        className="hover:bg-slate-50/50 hover:cursor-pointer transition-colors"
-                        onClick={() => setSelectedPreviewBlock(b)}
-                        title="Click to view full block details"
-                      >
-                        <td className="px-6 py-4">
-                          <div className="font-semibold text-slate-800">
-                            {new Date(b.startDate).toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" })}
-                          </div>
-                          <div className="text-[10px] text-slate-400 mt-0.5">
-                            to {new Date(b.endDate).toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" })}
-                          </div>
-                        </td>
-                        <td className="px-6 py-4">
-                          <span 
-                            className={`inline-flex rounded-full border px-2.5 py-0.5 text-[9px] font-bold uppercase tracking-wider ${
-                              b.roomType === "All" 
-                                ? "bg-red-50 text-red-700 border-red-100" 
-                                : "bg-blue-55 text-blue-700 border-blue-100"
-                            }`}
-                            style={{ 
-                              background: b.roomType === "All" ? "rgba(220,38,38,0.06)" : "rgba(29,78,216,0.06)",
-                              color: b.roomType === "All" ? "#DC2626" : "#1D4ED8",
-                              borderColor: b.roomType === "All" ? "rgba(220,38,38,0.15)" : "rgba(29,78,216,0.15)"
-                            }}
-                          >
-                            {b.roomType === "All" ? "Entire Hotel" : `${b.roomType} Rooms`}
-                          </span>
-                        </td>
-                        <td className="px-6 py-4 text-xs text-slate-500 italic max-w-xs truncate">
-                          {b.reason || "No notes"}
-                        </td>
-                        <td className="px-6 py-4 text-right flex justify-end gap-1" onClick={(e) => e.stopPropagation()}>
-                          <button
-                            onClick={() => {
-                              setStartDate(b.startDate.split("T")[0]);
-                              setEndDate(b.endDate.split("T")[0]);
-                              setRoomType(b.roomType);
-                              setReason(b.reason || "");
-                              setEditingBlockId(b.id || b._id);
-                              document.getElementById("block-form-card")?.scrollIntoView({ behavior: "smooth" });
-                            }}
-                            className="rounded-lg p-2 text-slate-400 hover:bg-blue-50 hover:text-blue-600 transition cursor-pointer"
-                            title="Edit date block"
-                          >
-                            <Pencil className="h-4 w-4" />
-                          </button>
-                          <button
-                            onClick={() => {
-                              handleRemoveBlock(b.id || b._id);
-                            }}
-                            className="rounded-lg p-2 text-slate-400 hover:bg-red-50 hover:text-red-600 transition cursor-pointer"
-                            title="Remove date block"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="flex-1 rounded-xl font-semibold py-3 text-xs tracking-wider uppercase transition cursor-pointer text-white disabled:opacity-50"
+                  style={{
+                    background: "linear-gradient(135deg, #1E3A8A 0%, #DC2626 100%)",
+                    boxShadow: "0 2px 10px rgba(30,58,138,0.2)",
+                  }}
+                >
+                  {submitting ? "Processing..." : editingBlockId ? "Update Block" : "Block Dates"}
+                </button>
               </div>
-            </div>
-          )}
+            </form>
+          </div>
         </div>
-      </div>
+      )}
 
-      {/* Block Preview Modal */}
+      {/* ── Block Preview Modal ── */}
       {selectedPreviewBlock && (
-        <div 
+        <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-sm transition-opacity duration-300"
           style={{ background: "rgba(13, 27, 74, 0.4)" }}
           onClick={() => setSelectedPreviewBlock(null)}
         >
-          <div 
+          <div
             className="relative w-full max-w-lg overflow-hidden rounded-2xl border bg-white shadow-[0_20px_50px_rgba(13,27,74,0.15)] animate-scaleUp text-sm"
             style={{ borderColor: "rgba(29, 78, 216, 0.12)", color: "var(--hd-gray-700)" }}
             onClick={(e) => e.stopPropagation()}
           >
             {/* Decorative background glow */}
-            <div 
+            <div
               className="absolute -right-16 -top-16 h-36 w-36 rounded-full blur-xl pointer-events-none opacity-40"
               style={{ background: "linear-gradient(to bottom right, var(--hd-blue-400), var(--hd-blue-100))" }}
             />
-            
+
             {/* Header */}
             <div className="border-b px-6 py-4 flex items-center justify-between" style={{ borderColor: "#F1F5F9" }}>
-              <h3 
+              <h3
                 className="text-lg font-bold flex items-center gap-2"
                 style={{ fontFamily: "Georgia, serif", color: "#0F172A" }}
               >
                 <CalendarOff className="h-5 w-5" style={{ color: "#DC2626" }} />
                 <span>Date Block Specifications</span>
               </h3>
-              <button 
+              <button
                 onClick={() => setSelectedPreviewBlock(null)}
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition cursor-pointer"
               >
@@ -594,41 +1468,38 @@ export default function BlockedDatesManagement() {
 
             {/* Body */}
             <div className="p-6 space-y-6">
-              
               {/* Date Highlight Box */}
-              <div 
+              <div
                 className="rounded-xl border p-5 space-y-3 relative overflow-hidden"
                 style={{ borderColor: "rgba(29, 78, 216, 0.1)", background: "rgba(29, 78, 216, 0.02)" }}
               >
                 <div className="absolute right-4 top-4 text-slate-200/50 font-mono font-bold text-5xl select-none pointer-events-none">
-                  {(() => {
-                    const startStr = selectedPreviewBlock.startDate.substring(0, 10);
-                    const endStr = selectedPreviewBlock.endDate.substring(0, 10);
-                    const [sYear, sMonth, sDay] = startStr.split("-").map(Number);
-                    const [eYear, eMonth, eDay] = endStr.split("-").map(Number);
-                    
-                    const startMidnight = Date.UTC(sYear, sMonth - 1, sDay);
-                    const endMidnight = Date.UTC(eYear, eMonth - 1, eDay);
-                    
-                    const diff = Math.abs(endMidnight - startMidnight);
-                    const daysGap = Math.round(diff / (1000 * 60 * 60 * 24));
-                    return `${daysGap}d`;
-                  })()}
+                  {getDurationDays(selectedPreviewBlock.startDate, selectedPreviewBlock.endDate)}d
                 </div>
-                
-                <span className="text-[10px] font-bold uppercase tracking-wider block" style={{ color: "#1D4ED8" }}>Blocked Duration</span>
+
+                <span className="text-[10px] font-bold uppercase tracking-wider block" style={{ color: "#1D4ED8" }}>
+                  Blocked Duration
+                </span>
                 <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-6">
                   <div>
                     <span className="text-[10px] text-slate-400 block uppercase font-bold">Check-In</span>
                     <span className="font-semibold text-slate-800 text-base">
-                      {new Date(selectedPreviewBlock.startDate).toLocaleDateString("en-US", { timeZone: "UTC", month: "long", day: "numeric", year: "numeric" })}
+                      {formatDateUTC(selectedPreviewBlock.startDate, {
+                        month: "long",
+                        day: "numeric",
+                        year: "numeric",
+                      })}
                     </span>
                   </div>
                   <div className="hidden sm:block text-slate-300 font-serif text-xl select-none">➔</div>
                   <div>
                     <span className="text-[10px] text-slate-400 block uppercase font-bold">Check-Out</span>
                     <span className="font-semibold text-slate-800 text-base">
-                      {new Date(selectedPreviewBlock.endDate).toLocaleDateString("en-US", { timeZone: "UTC", month: "long", day: "numeric", year: "numeric" })}
+                      {formatDateUTC(selectedPreviewBlock.endDate, {
+                        month: "long",
+                        day: "numeric",
+                        year: "numeric",
+                      })}
                     </span>
                   </div>
                 </div>
@@ -636,21 +1507,27 @@ export default function BlockedDatesManagement() {
 
               {/* Scope Card */}
               <div className="space-y-2">
-                <span className="text-[10px] font-bold uppercase tracking-wider block" style={{ color: "#1D4ED8" }}>Scope of Restriction</span>
+                <span className="text-[10px] font-bold uppercase tracking-wider block" style={{ color: "#1D4ED8" }}>
+                  Scope of Restriction
+                </span>
                 <div className="flex items-center gap-3">
-                  <span 
+                  <span
                     className="inline-flex rounded-full border px-3 py-1 text-xs font-bold uppercase tracking-wider"
-                    style={{ 
-                      background: selectedPreviewBlock.roomType === "All" ? "rgba(220,38,38,0.06)" : "rgba(29,78,216,0.06)",
+                    style={{
+                      background:
+                        selectedPreviewBlock.roomType === "All" ? "rgba(220,38,38,0.06)" : "rgba(29,78,216,0.06)",
                       color: selectedPreviewBlock.roomType === "All" ? "#DC2626" : "#1D4ED8",
-                      borderColor: selectedPreviewBlock.roomType === "All" ? "rgba(220,38,38,0.15)" : "rgba(29,78,216,0.15)"
+                      borderColor:
+                        selectedPreviewBlock.roomType === "All" ? "rgba(220,38,38,0.15)" : "rgba(29,78,216,0.15)",
                     }}
                   >
-                    {selectedPreviewBlock.roomType === "All" ? "Entire Hotel Blocked" : `${selectedPreviewBlock.roomType} Rooms Blocked`}
+                    {selectedPreviewBlock.roomType === "All"
+                      ? "Entire Hotel Blocked"
+                      : `${selectedPreviewBlock.roomType} Rooms Blocked`}
                   </span>
                 </div>
                 <p className="text-xs text-slate-500 leading-relaxed">
-                  {selectedPreviewBlock.roomType === "All" 
+                  {selectedPreviewBlock.roomType === "All"
                     ? "All rooms and classifications (Standard, Deluxe, Super Deluxe, Suite) are completely locked. Guests cannot select check-in dates matching this window."
                     : `Only the ${selectedPreviewBlock.roomType} room category is restricted. Other room categories remain open and searchable on public booking wizards.`}
                 </p>
@@ -658,14 +1535,22 @@ export default function BlockedDatesManagement() {
 
               {/* Reason card */}
               <div className="space-y-2">
-                <span className="text-[10px] font-bold uppercase tracking-wider block" style={{ color: "#1D4ED8" }}>Reason / Administrative Notes</span>
-                <div 
+                <span className="text-[10px] font-bold uppercase tracking-wider block" style={{ color: "#1D4ED8" }}>
+                  Reason / Administrative Notes
+                </span>
+                <div
                   className="rounded-xl border p-4 italic relative min-h-[60px]"
                   style={{ borderColor: "rgba(29,78,216,0.12)", background: "rgba(29,78,216,0.02)" }}
                 >
-                  <span className="absolute left-2 top-0 text-slate-200/70 text-4xl select-none font-serif leading-none" style={{ color: "rgba(29,78,216,0.08)" }}>“</span>
+                  <span
+                    className="absolute left-2 top-0 text-4xl select-none font-serif leading-none"
+                    style={{ color: "rgba(29,78,216,0.08)" }}
+                  >
+                    “
+                  </span>
                   <p className="pl-4 py-1 text-slate-600 leading-relaxed font-serif text-sm">
-                    {selectedPreviewBlock.reason || "No specific reason or administrative notes were registered for this block window."}
+                    {selectedPreviewBlock.reason ||
+                      "No specific reason or administrative notes were registered for this block window."}
                   </p>
                 </div>
               </div>
@@ -674,14 +1559,22 @@ export default function BlockedDatesManagement() {
               {selectedPreviewBlock.createdAt && (
                 <div className="flex items-center gap-1.5 text-slate-400 text-[10px]">
                   <Clock className="h-3.5 w-3.5" />
-                  <span>Registered: {new Date(selectedPreviewBlock.createdAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</span>
+                  <span>
+                    Registered:{" "}
+                    {new Date(selectedPreviewBlock.createdAt).toLocaleString("en-IN", {
+                      dateStyle: "medium",
+                      timeStyle: "short",
+                    })}
+                  </span>
                 </div>
               )}
-
             </div>
 
             {/* Footer controls */}
-            <div className="border-t px-6 py-4 bg-slate-50 flex flex-wrap gap-2 items-center justify-between" style={{ borderColor: "#F1F5F9" }}>
+            <div
+              className="border-t px-6 py-4 bg-slate-50 flex flex-wrap gap-2 items-center justify-between"
+              style={{ borderColor: "#F1F5F9" }}
+            >
               <button
                 onClick={() => {
                   const id = selectedPreviewBlock.id || selectedPreviewBlock._id;
@@ -697,20 +1590,16 @@ export default function BlockedDatesManagement() {
               <div className="flex gap-2">
                 <button
                   onClick={() => {
-                    setStartDate(selectedPreviewBlock.startDate.split("T")[0]);
-                    setEndDate(selectedPreviewBlock.endDate.split("T")[0]);
-                    setRoomType(selectedPreviewBlock.roomType);
-                    setReason(selectedPreviewBlock.reason || "");
-                    setEditingBlockId(selectedPreviewBlock.id || selectedPreviewBlock._id);
+                    const b = selectedPreviewBlock;
                     setSelectedPreviewBlock(null);
-                    document.getElementById("block-form-card")?.scrollIntoView({ behavior: "smooth" });
+                    openEditDrawer(b);
                   }}
                   className="rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold px-4 py-2.5 transition cursor-pointer flex items-center gap-1.5 active:scale-95"
                 >
                   <Pencil className="h-3.5 w-3.5" />
                   <span>Edit Block</span>
                 </button>
-                
+
                 <button
                   onClick={() => setSelectedPreviewBlock(null)}
                   className="rounded-xl text-white font-bold text-xs px-5 py-2.5 transition cursor-pointer active:scale-95"
@@ -723,6 +1612,7 @@ export default function BlockedDatesManagement() {
           </div>
         </div>
       )}
+
       <ConfirmDialog
         isOpen={confirmState.isOpen}
         title={confirmState.title}

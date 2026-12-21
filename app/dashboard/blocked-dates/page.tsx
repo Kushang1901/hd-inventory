@@ -18,7 +18,6 @@ import {
   ChevronRight,
   Building2,
   BedDouble,
-  CheckCircle2,
   Eye,
   RotateCcw,
 } from "lucide-react";
@@ -52,9 +51,16 @@ export default function BlockedDatesManagement() {
   const [reason, setReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
   const [editingBlockId, setEditingBlockId] = useState<string | null>(null);
   const [selectedPreviewBlock, setSelectedPreviewBlock] = useState<any | null>(null);
+  const [autoCleanedCount, setAutoCleanedCount] = useState<number>(0);
+  const [successPopup, setSuccessPopup] = useState<{
+    mode: "create" | "edit";
+    startDate: string;
+    endDate: string;
+    roomType: string;
+    duration: number;
+  } | null>(null);
 
   // New layout & filter states
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
@@ -94,6 +100,9 @@ export default function BlockedDatesManagement() {
       const data = await res.json();
       if (data.success) {
         setBlocks(data.data || []);
+        if (typeof data.cleanedCount === "number" && data.cleanedCount > 0) {
+          setAutoCleanedCount(data.cleanedCount);
+        }
       }
     } catch (err) {
       console.error("Failed to fetch blocks", err);
@@ -106,16 +115,19 @@ export default function BlockedDatesManagement() {
     fetchBlocks();
   }, []);
 
-  // Auto-clear success banner after a few seconds
+  // Auto-close success popup smoothly after 2.6 seconds
   useEffect(() => {
-    if (!success) return;
-    const t = setTimeout(() => setSuccess(""), 4500);
+    if (!successPopup) return;
+    const t = setTimeout(() => {
+      setSuccessPopup(null);
+      setIsDrawerOpen(false);
+    }, 2600);
     return () => clearTimeout(t);
-  }, [success]);
+  }, [successPopup]);
 
-  // Initialize Flatpickr whenever the drawer opens
+  // Initialize Flatpickr whenever the popup opens in form mode
   useEffect(() => {
-    if (!isDrawerOpen) {
+    if (!isDrawerOpen || successPopup) {
       if (startFpRef.current) {
         startFpRef.current.destroy();
         startFpRef.current = null;
@@ -231,7 +243,7 @@ export default function BlockedDatesManagement() {
         endFpRef.current = null;
       }
     };
-  }, [isDrawerOpen, editingBlockId]);
+  }, [isDrawerOpen, editingBlockId, successPopup]);
 
   // Sync programmatic state changes back to open Flatpickr instances
   useEffect(() => {
@@ -267,6 +279,7 @@ export default function BlockedDatesManagement() {
 
   const openCreateDrawer = (prefillDate?: string) => {
     setError("");
+    setSuccessPopup(null);
     setEditingBlockId(null);
     const base = prefillDate || getLocalDateString();
     setStartDate(base);
@@ -278,6 +291,7 @@ export default function BlockedDatesManagement() {
 
   const openEditDrawer = (block: any) => {
     setError("");
+    setSuccessPopup(null);
     setEditingBlockId(block.id || block._id);
     setStartDate(getDatePart(block.startDate));
     setEndDate(getDatePart(block.endDate));
@@ -288,6 +302,7 @@ export default function BlockedDatesManagement() {
 
   const closeDrawer = () => {
     setIsDrawerOpen(false);
+    setSuccessPopup(null);
     setEditingBlockId(null);
     setError("");
   };
@@ -295,13 +310,13 @@ export default function BlockedDatesManagement() {
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
-    setSuccess("");
     setSubmitting(true);
 
     try {
       const url = "/api/blocked-dates";
-      const method = editingBlockId ? "PUT" : "POST";
-      const bodyPayload = editingBlockId
+      const isEdit = Boolean(editingBlockId);
+      const method = isEdit ? "PUT" : "POST";
+      const bodyPayload = isEdit
         ? { id: editingBlockId, startDate, endDate, roomType, reason }
         : { startDate, endDate, roomType, reason };
 
@@ -313,13 +328,19 @@ export default function BlockedDatesManagement() {
 
       const data = await res.json();
       if (data.success) {
-        setSuccess(editingBlockId ? "Date block updated successfully!" : "Date block saved successfully!");
+        const snapshot = {
+          mode: (isEdit ? "edit" : "create") as "create" | "edit",
+          startDate,
+          endDate,
+          roomType,
+          duration: getDurationDays(startDate, endDate),
+        };
         setStartDate(getLocalDateString());
         setEndDate(getLocalDateString());
         setReason("");
         setRoomType("All");
         setEditingBlockId(null);
-        setIsDrawerOpen(false);
+        setSuccessPopup(snapshot);
         fetchBlocks();
       } else {
         setError(data.error || "Failed to block dates.");
@@ -499,23 +520,27 @@ export default function BlockedDatesManagement() {
         </button>
       </div>
 
-      {/* Inline Success Toast */}
-      {success && (
+      {/* Auto-Cleanup Notice (shown only when expired past blocks were just purged) */}
+      {autoCleanedCount > 0 && (
         <div
-          className="rounded-xl border px-4 py-3 flex items-center justify-between gap-3 text-xs font-medium animate-fadeIn"
+          className="rounded-xl border px-4 py-3 flex items-center justify-between gap-3 text-xs animate-fadeIn"
           style={{
-            borderColor: "rgba(5,150,105,0.25)",
-            background: "rgba(5,150,105,0.06)",
-            color: "#059669",
+            borderColor: "rgba(29,78,216,0.16)",
+            background: "rgba(29,78,216,0.04)",
+            color: "#1E3A8A",
           }}
         >
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="h-4 w-4 shrink-0" />
-            <span>{success}</span>
+            <Clock className="h-4 w-4 shrink-0" style={{ color: "#1D4ED8" }} />
+            <span>
+              Auto-cleaned <strong>{autoCleanedCount}</strong> expired past{" "}
+              {autoCleanedCount === 1 ? "block" : "blocks"} from the database and this list.
+            </span>
           </div>
           <button
-            onClick={() => setSuccess("")}
-            className="text-emerald-600/70 hover:text-emerald-700 cursor-pointer"
+            onClick={() => setAutoCleanedCount(0)}
+            className="text-blue-700/70 hover:text-blue-800 cursor-pointer"
+            aria-label="Dismiss cleanup notice"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -1211,223 +1236,355 @@ export default function BlockedDatesManagement() {
         </div>
       )}
 
-      {/* ── Slide-Over Drawer (Create / Edit Date Block) ── */}
+      {/* ── Centered Pop-Up Modal (Create / Edit Date Block + Success State) ── */}
       {isDrawerOpen && (
         <div
-          className="fixed inset-0 z-50 flex justify-end backdrop-blur-sm transition-opacity"
-          style={{ background: "rgba(13, 27, 74, 0.38)" }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-sm transition-opacity"
+          style={{ background: "rgba(13, 27, 74, 0.42)" }}
           onClick={closeDrawer}
         >
-          <div
-            className="relative w-full max-w-md bg-white h-full shadow-[0_0_50px_rgba(13,27,74,0.22)] flex flex-col animate-fadeIn"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Drawer Header */}
-            <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between">
-              <div>
-                <h2
-                  className="text-lg font-bold flex items-center gap-2"
-                  style={{ color: "#0F172A", fontFamily: "Georgia, serif" }}
-                >
-                  {editingBlockId ? (
-                    <Pencil className="h-4.5 w-4.5" style={{ color: "#DC2626" }} />
-                  ) : (
-                    <Plus className="h-4.5 w-4.5" style={{ color: "#1D4ED8" }} />
-                  )}
-                  <span>{editingBlockId ? "Edit Date Block" : "Create Date Block"}</span>
-                </h2>
-                <p className="text-[11px] text-slate-400 mt-0.5">
-                  Configure check-in restrictions and inventory scope.
-                </p>
-              </div>
-              <button
-                onClick={closeDrawer}
-                className="rounded-xl p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition cursor-pointer"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
+          {successPopup ? (
+            /* ── Smooth Animated Success Card ── */
+            <div
+              className="relative w-full max-w-sm overflow-hidden rounded-2xl border bg-white shadow-[0_24px_60px_rgba(13,27,74,0.24)] animate-scaleUp text-center"
+              style={{ borderColor: "rgba(5,150,105,0.18)" }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Decorative soft emerald glow */}
+              <div
+                className="pointer-events-none absolute -top-16 left-1/2 -translate-x-1/2 h-40 w-40 rounded-full blur-2xl opacity-35"
+                style={{ background: "#10B981" }}
+              />
 
-            {/* Drawer Form */}
-            <form onSubmit={handleFormSubmit} className="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
-              {error && (
-                <div
-                  className="rounded-xl border p-3.5 flex items-center gap-2"
-                  style={{ borderColor: "rgba(220,38,38,0.2)", background: "rgba(220,38,38,0.05)", color: "#DC2626" }}
-                >
-                  <AlertCircle className="h-4 w-4 shrink-0" />
-                  <span>{error}</span>
-                </div>
-              )}
-
-              {/* Date Range Row */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
-                  <label
-                    className="block text-[10px] uppercase tracking-wider mb-2 font-bold"
-                    style={{ color: "#1E3A8A" }}
-                  >
-                    Start Date (Check-In)
-                  </label>
-                  <div className="relative">
-                    <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none z-10" />
-                    <input
-                      ref={startInputRef}
-                      type="text"
-                      id="startDate"
-                      required
-                      placeholder="dd/mm/yyyy"
-                      style={{ display: "none" }}
+              <div className="relative px-7 pt-8 pb-6 space-y-4">
+                {/* Animated SVG Checkmark */}
+                <div className="mx-auto h-20 w-20 flex items-center justify-center animate-success-pop">
+                  <svg className="h-20 w-20" viewBox="0 0 56 56" fill="none">
+                    <circle
+                      cx="28"
+                      cy="28"
+                      r="25"
+                      fill="rgba(16,185,129,0.08)"
+                      stroke="#10B981"
+                      strokeWidth="3"
+                      strokeLinecap="round"
+                      className="animate-success-circle"
                     />
-                  </div>
-                </div>
-
-                <div>
-                  <label
-                    className="block text-[10px] uppercase tracking-wider mb-2 font-bold"
-                    style={{ color: "#1E3A8A" }}
-                  >
-                    End Date (Check-Out)
-                  </label>
-                  <div className="relative">
-                    <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none z-10" />
-                    <input
-                      ref={endInputRef}
-                      type="text"
-                      id="endDate"
-                      required
-                      placeholder="dd/mm/yyyy"
-                      style={{ display: "none" }}
+                    <path
+                      d="M17 29.5L24.5 36.5L39.5 21"
+                      stroke="#059669"
+                      strokeWidth="3.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="animate-success-check"
                     />
-                  </div>
+                  </svg>
                 </div>
-              </div>
 
-              {/* Duration Preview Pill */}
-              {drawerDuration !== null && (
+                <div className="space-y-1">
+                  <h3
+                    className="text-xl font-bold"
+                    style={{ fontFamily: "Georgia, serif", color: "#0F172A" }}
+                  >
+                    {successPopup.mode === "edit" ? "Date Block Updated!" : "Dates Blocked!"}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {successPopup.mode === "edit"
+                      ? "Your changes have been saved and applied immediately."
+                      : "Check-ins are now disabled for the selected window."}
+                  </p>
+                </div>
+
+                {/* Compact Summary Pill */}
                 <div
-                  className="rounded-xl border px-3.5 py-2.5 flex items-center justify-between text-[11px]"
+                  className="rounded-xl border p-3.5 text-xs space-y-1.5"
                   style={{
+                    background: "#F8FAFC",
                     borderColor: "rgba(29,78,216,0.12)",
-                    background: "rgba(29,78,216,0.03)",
                   }}
                 >
-                  <span className="text-slate-500 font-medium">Selected window duration</span>
-                  <span className="font-bold" style={{ color: "#1E3A8A" }}>
-                    {drawerDuration} {drawerDuration === 1 ? "Day" : "Days"}
-                  </span>
+                  <div className="font-bold text-slate-800">
+                    {formatDateUTC(successPopup.startDate + "T00:00:00.000Z", {
+                      month: "short",
+                      day: "numeric",
+                      year: "numeric",
+                    })}
+                    {successPopup.duration > 1 && (
+                      <>
+                        {" "}
+                        <span className="text-slate-400 font-normal">→</span>{" "}
+                        {formatDateUTC(successPopup.endDate + "T00:00:00.000Z", {
+                          month: "short",
+                          day: "numeric",
+                          year: "numeric",
+                        })}
+                      </>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-center gap-2">
+                    <span
+                      className="inline-flex rounded-full px-2.5 py-0.5 text-[9px] font-bold uppercase tracking-wider"
+                      style={{
+                        background:
+                          successPopup.roomType === "All"
+                            ? "rgba(220,38,38,0.08)"
+                            : "rgba(29,78,216,0.08)",
+                        color: successPopup.roomType === "All" ? "#DC2626" : "#1D4ED8",
+                      }}
+                    >
+                      {successPopup.roomType === "All"
+                        ? "Entire Hotel"
+                        : `${successPopup.roomType} Rooms`}
+                    </span>
+                    <span className="text-[10px] font-semibold text-slate-500">
+                      {successPopup.duration} {successPopup.duration === 1 ? "Day" : "Days"}
+                    </span>
+                  </div>
                 </div>
-              )}
 
-              {/* Scope Selector Cards */}
-              <div>
-                <label
-                  className="block text-[10px] uppercase tracking-wider mb-2 font-bold"
-                  style={{ color: "#1E3A8A" }}
+                <button
+                  onClick={closeDrawer}
+                  className="w-full rounded-xl py-2.5 text-xs font-bold uppercase tracking-wider text-white transition cursor-pointer active:scale-95"
+                  style={{
+                    background: "linear-gradient(135deg, #059669 0%, #10B981 100%)",
+                    boxShadow: "0 4px 14px rgba(16,185,129,0.28)",
+                  }}
                 >
-                  Scope / Room Type
-                </label>
-                <div className="grid grid-cols-1 gap-2">
-                  {ROOM_SCOPE_OPTIONS.map((opt) => {
-                    const Icon = opt.icon;
-                    const active = roomType === opt.value;
-                    const isAll = opt.value === "All";
-                    return (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={() => setRoomType(opt.value)}
-                        className="rounded-xl border px-3.5 py-2.5 flex items-center justify-between text-left transition cursor-pointer"
-                        style={
-                          active
-                            ? {
-                                background: isAll ? "rgba(220,38,38,0.05)" : "rgba(29,78,216,0.05)",
-                                borderColor: isAll ? "#DC2626" : "#1D4ED8",
-                              }
-                            : {
-                                background: "#F8FAFC",
-                                borderColor: "#E2E8F0",
-                              }
-                        }
-                      >
-                        <div className="flex items-center gap-3">
-                          <div
-                            className="h-8 w-8 rounded-lg flex items-center justify-center shrink-0"
-                            style={{
-                              background: active
-                                ? isAll
-                                  ? "rgba(220,38,38,0.12)"
-                                  : "rgba(29,78,216,0.12)"
-                                : "white",
-                              color: active ? (isAll ? "#DC2626" : "#1D4ED8") : "#64748B",
-                            }}
-                          >
-                            <Icon className="h-4 w-4" />
-                          </div>
-                          <div>
-                            <div className="font-bold text-slate-800 text-xs">{opt.label}</div>
-                            <div className="text-[10px] text-slate-400">{opt.sub}</div>
-                          </div>
-                        </div>
-                        <span
-                          className="h-4 w-4 rounded-full border-2 flex items-center justify-center"
-                          style={{
-                            borderColor: active ? (isAll ? "#DC2626" : "#1D4ED8") : "#CBD5E1",
-                          }}
-                        >
-                          {active && (
-                            <span
-                              className="h-2 w-2 rounded-full"
-                              style={{ background: isAll ? "#DC2626" : "#1D4ED8" }}
-                            />
-                          )}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
+                  Done
+                </button>
               </div>
 
-              {/* Reason / Notes */}
-              <div>
-                <label
-                  className="block text-[10px] uppercase tracking-wider mb-2 font-bold"
-                  style={{ color: "#1E3A8A" }}
-                >
-                  Reason / Note
-                </label>
-                <textarea
-                  placeholder="e.g. Peak Season block, maintenance, group booking..."
-                  value={reason}
-                  onChange={(e) => setReason(e.target.value)}
-                  rows={3}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-slate-800 outline-none focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-100 transition-all duration-200 resize-none"
+              {/* Subtle Auto-Close Progress Bar */}
+              <div className="h-1 w-full bg-slate-100">
+                <div
+                  className="h-full animate-success-progress"
+                  style={{ background: "linear-gradient(90deg, #059669, #10B981)" }}
                 />
               </div>
-
-              {/* Drawer Footer Buttons */}
-              <div className="pt-3 flex gap-2.5 border-t border-slate-100">
+            </div>
+          ) : (
+            /* ── Create / Edit Pop-Up Form Modal ── */
+            <div
+              className="relative w-full max-w-lg max-h-[92vh] overflow-hidden rounded-2xl border bg-white shadow-[0_24px_60px_rgba(13,27,74,0.24)] flex flex-col animate-scaleUp"
+              style={{ borderColor: "rgba(29, 78, 216, 0.14)" }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Modal Header */}
+              <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between shrink-0">
+                <div>
+                  <h2
+                    className="text-lg font-bold flex items-center gap-2"
+                    style={{ color: "#0F172A", fontFamily: "Georgia, serif" }}
+                  >
+                    {editingBlockId ? (
+                      <Pencil className="h-4.5 w-4.5" style={{ color: "#DC2626" }} />
+                    ) : (
+                      <Plus className="h-4.5 w-4.5" style={{ color: "#1D4ED8" }} />
+                    )}
+                    <span>{editingBlockId ? "Edit Date Block" : "Create Date Block"}</span>
+                  </h2>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Configure check-in restrictions and inventory scope.
+                  </p>
+                </div>
                 <button
                   type="button"
                   onClick={closeDrawer}
-                  className="rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-semibold px-4 py-3 text-xs tracking-wider uppercase transition cursor-pointer"
+                  className="rounded-xl p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition cursor-pointer"
                 >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="flex-1 rounded-xl font-semibold py-3 text-xs tracking-wider uppercase transition cursor-pointer text-white disabled:opacity-50"
-                  style={{
-                    background: "linear-gradient(135deg, #1E3A8A 0%, #DC2626 100%)",
-                    boxShadow: "0 2px 10px rgba(30,58,138,0.2)",
-                  }}
-                >
-                  {submitting ? "Processing..." : editingBlockId ? "Update Block" : "Block Dates"}
+                  <X className="h-5 w-5" />
                 </button>
               </div>
-            </form>
-          </div>
+
+              {/* Modal Body */}
+              <form onSubmit={handleFormSubmit} className="flex flex-col flex-1 overflow-hidden text-xs">
+                <div className="overflow-y-auto px-6 py-4 space-y-4 flex-1">
+                  {error && (
+                    <div
+                      className="rounded-xl border p-3 flex items-center gap-2"
+                      style={{
+                        borderColor: "rgba(220,38,38,0.2)",
+                        background: "rgba(220,38,38,0.05)",
+                        color: "#DC2626",
+                      }}
+                    >
+                      <AlertCircle className="h-4 w-4 shrink-0" />
+                      <span>{error}</span>
+                    </div>
+                  )}
+
+                  {/* Date Range Row */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label
+                        className="block text-[10px] uppercase tracking-wider mb-1.5 font-bold"
+                        style={{ color: "#1E3A8A" }}
+                      >
+                        Start Date (Check-In)
+                      </label>
+                      <div className="relative">
+                        <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none z-10" />
+                        <input
+                          ref={startInputRef}
+                          type="text"
+                          id="startDate"
+                          required
+                          placeholder="dd/mm/yyyy"
+                          style={{ display: "none" }}
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        className="block text-[10px] uppercase tracking-wider mb-1.5 font-bold"
+                        style={{ color: "#1E3A8A" }}
+                      >
+                        End Date (Check-Out)
+                      </label>
+                      <div className="relative">
+                        <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none z-10" />
+                        <input
+                          ref={endInputRef}
+                          type="text"
+                          id="endDate"
+                          required
+                          placeholder="dd/mm/yyyy"
+                          style={{ display: "none" }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Duration Preview Pill */}
+                  {drawerDuration !== null && (
+                    <div
+                      className="rounded-xl border px-3.5 py-2 flex items-center justify-between text-[11px]"
+                      style={{
+                        borderColor: "rgba(29,78,216,0.12)",
+                        background: "rgba(29,78,216,0.03)",
+                      }}
+                    >
+                      <span className="text-slate-500 font-medium">Selected window duration</span>
+                      <span className="font-bold" style={{ color: "#1E3A8A" }}>
+                        {drawerDuration} {drawerDuration === 1 ? "Day" : "Days"}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Compact Scope Selector Grid */}
+                  <div>
+                    <label
+                      className="block text-[10px] uppercase tracking-wider mb-1.5 font-bold"
+                      style={{ color: "#1E3A8A" }}
+                    >
+                      Scope / Room Type
+                    </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {ROOM_SCOPE_OPTIONS.map((opt) => {
+                        const Icon = opt.icon;
+                        const active = roomType === opt.value;
+                        const isAll = opt.value === "All";
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => setRoomType(opt.value)}
+                            className={`rounded-xl border px-3 py-2 flex items-center justify-between text-left transition cursor-pointer ${
+                              isAll ? "sm:col-span-2" : ""
+                            }`}
+                            style={
+                              active
+                                ? {
+                                    background: isAll ? "rgba(220,38,38,0.05)" : "rgba(29,78,216,0.05)",
+                                    borderColor: isAll ? "#DC2626" : "#1D4ED8",
+                                  }
+                                : {
+                                    background: "#F8FAFC",
+                                    borderColor: "#E2E8F0",
+                                  }
+                            }
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div
+                                className="h-7 w-7 rounded-lg flex items-center justify-center shrink-0"
+                                style={{
+                                  background: active
+                                    ? isAll
+                                      ? "rgba(220,38,38,0.12)"
+                                      : "rgba(29,78,216,0.12)"
+                                    : "white",
+                                  color: active ? (isAll ? "#DC2626" : "#1D4ED8") : "#64748B",
+                                }}
+                              >
+                                <Icon className="h-3.5 w-3.5" />
+                              </div>
+                              <div className="min-w-0">
+                                <div className="font-bold text-slate-800 text-xs truncate">{opt.label}</div>
+                                <div className="text-[10px] text-slate-400 truncate">{opt.sub}</div>
+                              </div>
+                            </div>
+                            <span
+                              className="h-4 w-4 rounded-full border-2 flex items-center justify-center shrink-0 ml-2"
+                              style={{
+                                borderColor: active ? (isAll ? "#DC2626" : "#1D4ED8") : "#CBD5E1",
+                              }}
+                            >
+                              {active && (
+                                <span
+                                  className="h-2 w-2 rounded-full"
+                                  style={{ background: isAll ? "#DC2626" : "#1D4ED8" }}
+                                />
+                              )}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Reason / Notes */}
+                  <div>
+                    <label
+                      className="block text-[10px] uppercase tracking-wider mb-1.5 font-bold"
+                      style={{ color: "#1E3A8A" }}
+                    >
+                      Reason / Note
+                    </label>
+                    <textarea
+                      placeholder="e.g. Peak Season block, maintenance, group booking..."
+                      value={reason}
+                      onChange={(e) => setReason(e.target.value)}
+                      rows={2}
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-slate-800 outline-none focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-100 transition-all duration-200 resize-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Sticky Modal Footer */}
+                <div className="px-6 py-4 bg-slate-50/80 border-t border-slate-100 flex gap-2.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={closeDrawer}
+                    className="rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 font-semibold px-4 py-2.5 text-xs tracking-wider uppercase transition cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="flex-1 rounded-xl font-semibold py-2.5 text-xs tracking-wider uppercase transition cursor-pointer text-white disabled:opacity-50 active:scale-[0.99]"
+                    style={{
+                      background: "linear-gradient(135deg, #1E3A8A 0%, #DC2626 100%)",
+                      boxShadow: "0 2px 10px rgba(30,58,138,0.22)",
+                    }}
+                  >
+                    {submitting ? "Processing..." : editingBlockId ? "Update Block" : "Block Dates"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
         </div>
       )}
 

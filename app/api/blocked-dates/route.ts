@@ -11,14 +11,36 @@ async function isAdmin() {
   return payload && payload.role === "admin";
 }
 
-// GET: Fetch all blocked date ranges
+function getStartOfTodayUTC() {
+  const istDateStr = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date()); // YYYY-MM-DD
+  return new Date(`${istDateStr}T00:00:00.000Z`);
+}
+
+// GET: Fetch all blocked date ranges (and auto-delete expired past blocks for admins)
 export async function GET() {
   try {
     await connectToDatabase();
+
+    let cleanedCount = 0;
+    if (await isAdmin()) {
+      const startOfToday = getStartOfTodayUTC();
+      const deleted = await prisma.blockedDate.deleteMany({
+        where: {
+          endDate: { lt: startOfToday },
+        },
+      });
+      cleanedCount = deleted.count || 0;
+    }
+
     const blocks = await prisma.blockedDate.findMany({
       orderBy: { startDate: "asc" }
     });
-    return NextResponse.json({ success: true, data: blocks });
+    return NextResponse.json({ success: true, data: blocks, cleanedCount });
   } catch (err: any) {
     return NextResponse.json({ success: false, error: err.message }, { status: 500 });
   }

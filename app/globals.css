@@ -118,6 +118,29 @@ input[type="number"] {
   100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(220,38,38,0); }
 }
 
+@keyframes success-pop {
+  0%   { transform: scale(0.6); opacity: 0; }
+  60%  { transform: scale(1.08); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+@keyframes success-circle {
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes success-check {
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes success-progress {
+  from { width: 100%; }
+  to   { width: 0%; }
+}
+
 .animate-fadeIn  { animation: fadeIn  0.4s ease both; }
 .animate-scaleUp { animation: scaleUp 0.25s ease both; }
 .animate-bob     { animation: bob 3.5s ease-in-out infinite; }
+.animate-success-pop      { animation: success-pop 0.45s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.animate-success-circle   { stroke-dasharray: 166; stroke-dashoffset: 166; animation: success-circle 0.55s cubic-bezier(0.65, 0, 0.45, 1) forwards; }
+.animate-success-check    { stroke-dasharray: 48; stroke-dashoffset: 48; animation: success-check 0.35s cubic-bezier(0.65, 0, 0.45, 1) 0.4s forwards; }
+.animate-success-progress { animation: success-progress 2.6s linear forwards; }

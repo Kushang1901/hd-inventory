@@ -56,11 +56,25 @@ export default function DashboardHome() {
     fetchStats();
   }, []);
 
-  const greeting = useMemo(() => {
-    const hr = new Date().getHours();
+  const getIstGreeting = () => {
+    const hrStr = new Intl.DateTimeFormat("en-US", {
+      timeZone: "Asia/Kolkata",
+      hour: "numeric",
+      hour12: false,
+    }).format(new Date());
+    const hr = Number(hrStr) % 24;
     if (hr < 12) return "Good Morning";
     if (hr < 17) return "Good Afternoon";
     return "Good Evening";
+  };
+
+  const [greeting, setGreeting] = useState(getIstGreeting);
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setGreeting(getIstGreeting());
+    }, 60 * 1000);
+    return () => clearInterval(interval);
   }, []);
 
   const metrics = useMemo(() => {
@@ -209,7 +223,7 @@ export default function DashboardHome() {
               <span className="text-blue-100">Hotel Devang Control Center</span>
             </div>
             <h1 className="text-2xl md:text-3xl font-bold tracking-tight" style={{ fontFamily: "Georgia, serif" }}>
-              {greeting}, Hotel Owner
+              {greeting}, Hotel Devang
             </h1>
             <p className="text-xs md:text-sm text-blue-100/80 leading-relaxed">
               {metrics.todaysArrivals > 0

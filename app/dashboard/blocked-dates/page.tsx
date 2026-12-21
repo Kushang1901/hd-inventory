@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import {
   CalendarOff,
@@ -1237,9 +1238,9 @@ export default function BlockedDatesManagement() {
       )}
 
       {/* ── Centered Pop-Up Modal (Create / Edit Date Block + Success State) ── */}
-      {isDrawerOpen && (
+      {isDrawerOpen && typeof document !== "undefined" && createPortal(
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-sm transition-opacity"
+          className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:pb-12 overflow-y-auto backdrop-blur-sm transition-opacity"
           style={{ background: "rgba(13, 27, 74, 0.42)" }}
           onClick={closeDrawer}
         >
@@ -1585,13 +1586,14 @@ export default function BlockedDatesManagement() {
               </form>
             </div>
           )}
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ── Block Preview Modal ── */}
-      {selectedPreviewBlock && (
+      {selectedPreviewBlock && typeof document !== "undefined" && createPortal(
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-sm transition-opacity duration-300"
+          className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:pb-12 overflow-y-auto backdrop-blur-sm transition-opacity duration-300"
           style={{ background: "rgba(13, 27, 74, 0.4)" }}
           onClick={() => setSelectedPreviewBlock(null)}
         >
@@ -1767,7 +1769,8 @@ export default function BlockedDatesManagement() {
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       <ConfirmDialog

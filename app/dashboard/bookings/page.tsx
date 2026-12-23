@@ -15,6 +15,7 @@ import {
   Download,
   Loader2,
   RefreshCw,
+  RotateCcw,
   LayoutGrid,
   Table2,
   ArrowRight,
@@ -1288,7 +1289,18 @@ export default function BookingsManagement() {
 
                           {b.bookingStatus === "Confirmed" && (
                             <button
-                              onClick={() => handleStatusUpdate(b.id || b._id, "Checked In")}
+                              onClick={() => {
+                                setConfirmState({
+                                  isOpen: true,
+                                  title: "Check In Guest",
+                                  message: `Mark booking ${b.bookingId} (${b.guestName}) as Checked In?`,
+                                  confirmText: "Check In",
+                                  isDestructive: false,
+                                  onConfirm: () => {
+                                    handleStatusUpdate(b.id || b._id, "Checked In");
+                                  },
+                                });
+                              }}
                               disabled={updateLoading}
                               className="w-full flex items-center justify-center gap-2 rounded-xl text-white font-bold py-2.5 text-xs uppercase tracking-wider cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 active:scale-[0.98] disabled:opacity-50"
                               style={{
@@ -1301,16 +1313,78 @@ export default function BookingsManagement() {
                           )}
 
                           {b.bookingStatus === "Checked In" && (
+                            <>
+                              <button
+                                onClick={() => {
+                                  setConfirmState({
+                                    isOpen: true,
+                                    title: "Check Out Guest",
+                                    message: `Mark ${b.bookingId} (${b.guestName}) as Checked Out? This will also mark the full bill (₹${b.totalAmount}) as Fully Paid.`,
+                                    confirmText: "Check Out",
+                                    isDestructive: false,
+                                    onConfirm: () => {
+                                      handleStatusUpdate(b.id || b._id, "Checked Out");
+                                    },
+                                  });
+                                }}
+                                disabled={updateLoading}
+                                className="w-full flex items-center justify-center gap-2 rounded-xl text-white font-bold py-2.5 text-xs uppercase tracking-wider cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 active:scale-[0.98] disabled:opacity-50"
+                                style={{
+                                  background: "linear-gradient(135deg, #059669, #10B981)",
+                                  boxShadow: "0 2px 10px rgba(5,150,105,0.3)",
+                                }}
+                              >
+                                <CheckCircle className="h-4 w-4" /> Check Out Guest (Collect Dues)
+                              </button>
+                              <button
+                                onClick={() => {
+                                  setConfirmState({
+                                    isOpen: true,
+                                    title: "Revert to Confirmed",
+                                    message: `Change booking ${b.bookingId} back from Checked In to Confirmed?`,
+                                    confirmText: "Revert",
+                                    isDestructive: false,
+                                    onConfirm: () => {
+                                      handleStatusUpdate(b.id || b._id, "Confirmed");
+                                    },
+                                  });
+                                }}
+                                disabled={updateLoading}
+                                className="w-full flex items-center justify-center gap-2 rounded-xl font-bold py-2.5 text-xs uppercase tracking-wider cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 active:scale-[0.98] disabled:opacity-50"
+                                style={{
+                                  background: "rgba(71,85,105,0.08)",
+                                  color: "#475569",
+                                  border: "1px solid rgba(71,85,105,0.2)",
+                                }}
+                              >
+                                <RotateCcw className="h-4 w-4" /> Revert to Confirmed
+                              </button>
+                            </>
+                          )}
+
+                          {b.bookingStatus === "Checked Out" && (
                             <button
-                              onClick={() => handleStatusUpdate(b.id || b._id, "Checked Out")}
+                              onClick={() => {
+                                setConfirmState({
+                                  isOpen: true,
+                                  title: "Revert to Confirmed",
+                                  message: `Change booking ${b.bookingId} back from Checked Out to Confirmed? Note: If payment was auto-marked as Fully Paid, please review the paid/due amount.`,
+                                  confirmText: "Revert",
+                                  isDestructive: false,
+                                  onConfirm: () => {
+                                    handleStatusUpdate(b.id || b._id, "Confirmed");
+                                  },
+                                });
+                              }}
                               disabled={updateLoading}
-                              className="w-full flex items-center justify-center gap-2 rounded-xl text-white font-bold py-2.5 text-xs uppercase tracking-wider cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 active:scale-[0.98] disabled:opacity-50"
+                              className="w-full flex items-center justify-center gap-2 rounded-xl font-bold py-2.5 text-xs uppercase tracking-wider cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 active:scale-[0.98] disabled:opacity-50"
                               style={{
-                                background: "linear-gradient(135deg, #059669, #10B981)",
-                                boxShadow: "0 2px 10px rgba(5,150,105,0.3)",
+                                background: "rgba(71,85,105,0.08)",
+                                color: "#475569",
+                                border: "1px solid rgba(71,85,105,0.2)",
                               }}
                             >
-                              <CheckCircle className="h-4 w-4" /> Check Out Guest (Collect Dues)
+                              <RotateCcw className="h-4 w-4" /> Revert to Confirmed
                             </button>
                           )}
 

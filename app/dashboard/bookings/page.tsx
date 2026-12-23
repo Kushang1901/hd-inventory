@@ -22,6 +22,12 @@ import {
   Users,
   Clock,
   IndianRupee,
+  Calendar,
+  Cake,
+  MessageSquare,
+  CreditCard,
+  Hash,
+  DoorOpen,
 } from "lucide-react";
 import { downloadBillPdf } from "@/lib/billGenerator";
 import { HOTEL_LOGO_BASE64 } from "@/lib/logoBase64";
@@ -222,11 +228,17 @@ export default function BookingsManagement() {
               height: auto !important;
               max-height: none !important;
               overflow: visible !important;
+              display: block !important;
               background: white !important;
               border: none !important;
               box-shadow: none !important;
               padding: 0 !important;
               margin: 0 !important;
+            }
+            .booking-modal-body {
+              overflow: visible !important;
+              padding: 0 !important;
+              background: white !important;
             }
             #print-receipt-section {
               width: 100% !important;
@@ -752,355 +764,877 @@ export default function BookingsManagement() {
         selectedBooking &&
         typeof document !== "undefined" &&
         createPortal(
-          <div
-            className="booking-modal-backdrop fixed inset-0 z-[100] flex items-center justify-center p-4 overflow-y-auto backdrop-blur-sm"
-            style={{ background: "rgba(13,27,74,0.52)" }}
-            onClick={() => setModalOpen(false)}
-          >
-            <div
-              className="booking-modal-dialog relative w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-2xl p-6 md:p-8 shadow-2xl animate-scaleUp"
-              style={{
-                background: "white",
-                border: "1px solid rgba(29,78,216,0.15)",
-                color: "#334155",
-              }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              {/* Close button */}
-              <button
+          (() => {
+            const b = selectedBooking;
+            const statusMeta = getStatusMeta(b.bookingStatus);
+            const nights = getNights(b.checkIn, b.checkOut);
+            const roomsList: any[] = Array.isArray(b.rooms) ? b.rooms : [];
+            const totalRoomsCount =
+              roomsList.length > 0
+                ? roomsList.reduce((acc, r) => acc + (r.quantity || 1), 0)
+                : 1;
+            const totalGuestsCount =
+              roomsList.length > 0
+                ? roomsList.reduce((acc, r) => acc + (r.guests || 0), 0)
+                : 0;
+            const totalExtraMattresses =
+              roomsList.length > 0
+                ? roomsList.reduce(
+                    (acc, r) =>
+                      acc +
+                      (r.guests > 2 && r.roomType !== "Standard" ? r.guests - 2 : 0),
+                    0
+                  )
+                : 0;
+            const paidPct =
+              (b.totalAmount || 0) > 0
+                ? Math.min(100, Math.round(((b.paidAmount || 0) / b.totalAmount) * 100))
+                : 0;
+
+            const getAgeFromDob = (dob?: string) => {
+              if (!dob) return null;
+              const birth = new Date(dob);
+              if (Number.isNaN(birth.getTime())) return null;
+              const today = new Date();
+              let age = today.getFullYear() - birth.getFullYear();
+              const m = today.getMonth() - birth.getMonth();
+              if (m < 0 || (m === 0 && today.getDate() < birth.getDate())) age--;
+              return age >= 0 && age < 130 ? age : null;
+            };
+            const guestAge = getAgeFromDob(b.dob);
+            const formattedDob = b.dob
+              ? (() => {
+                  const d = new Date(b.dob);
+                  return Number.isNaN(d.getTime())
+                    ? b.dob
+                    : d.toLocaleDateString("en-IN", {
+                        timeZone: "UTC",
+                        day: "2-digit",
+                        month: "short",
+                        year: "numeric",
+                      });
+                })()
+              : "Not Provided";
+
+            const formatDateShort = (val?: string) => {
+              if (!val) return "—";
+              const d = new Date(val);
+              if (Number.isNaN(d.getTime())) return val;
+              return d.toLocaleDateString("en-IN", {
+                timeZone: "UTC",
+                day: "2-digit",
+                month: "short",
+                year: "numeric",
+              });
+            };
+
+            const formatDateTime = (val?: string) => {
+              if (!val) return "—";
+              const d = new Date(val);
+              if (Number.isNaN(d.getTime())) return val;
+              return d.toLocaleString("en-IN", {
+                day: "2-digit",
+                month: "short",
+                year: "numeric",
+                hour: "2-digit",
+                minute: "2-digit",
+              });
+            };
+
+            const paymentStatusLabel =
+              b.paymentStatus ||
+              ((b.dueAmount || 0) <= 0
+                ? "Fully Paid"
+                : (b.paidAmount || 0) > 0
+                ? "Advance Paid"
+                : "Unpaid");
+
+            const paymentBadgeStyle =
+              paymentStatusLabel === "Fully Paid"
+                ? { bg: "rgba(5,150,105,0.1)", color: "#059669", border: "rgba(5,150,105,0.22)" }
+                : paymentStatusLabel === "Advance Paid"
+                ? { bg: "rgba(217,119,6,0.1)", color: "#D97706", border: "rgba(217,119,6,0.22)" }
+                : { bg: "rgba(220,38,38,0.1)", color: "#DC2626", border: "rgba(220,38,38,0.22)" };
+
+            const calculatedSubtotal =
+              roomsList.length > 0
+                ? roomsList.reduce(
+                    (acc: number, room: any) =>
+                      acc + room.pricePerNight * (room.quantity || 1) * nights,
+                    0
+                  )
+                : Math.round((b.totalAmount || 0) / 1.05);
+            const calculatedGst = Math.ceil(calculatedSubtotal * 0.05);
+
+            return (
+              <div
+                className="booking-modal-backdrop fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-5 overflow-y-auto bg-slate-900/60 backdrop-blur-sm"
                 onClick={() => setModalOpen(false)}
-                className="absolute top-4 right-4 rounded-xl p-2 transition outline-none cursor-pointer hover:bg-slate-100 no-print"
-                style={{ color: "#64748B", background: "#F8FAFC" }}
               >
-                <X className="h-5 w-5" />
-              </button>
-
-              <h2
-                className="text-xl font-bold pb-4 mb-6 flex items-center gap-2 no-print"
-                style={{
-                  fontFamily: "Georgia, serif",
-                  color: "#0D1B4A",
-                  borderBottom: "2px solid",
-                  borderImage: "linear-gradient(90deg, #1E3A8A, #DC2626) 1",
-                }}
-              >
-                <FileText className="h-5 w-5" style={{ color: "#DC2626" }} />
-                <span>Reservation Information</span>
-              </h2>
-
-              <div className="grid gap-6 md:grid-cols-2">
-                {/* Left Column: Guest info & quick action controls */}
-                <div className="space-y-6 no-print">
-                  <div>
-                    <h3
-                      className="text-[10px] uppercase tracking-wider font-bold mb-2.5"
-                      style={{ color: "#1E3A8A" }}
-                    >
-                      Guest Profile
-                    </h3>
-                    <div
-                      className="rounded-xl p-4 space-y-2.5 text-xs"
-                      style={{ background: "#F8FAFC", border: "1px solid rgba(29,78,216,0.1)" }}
-                    >
-                      <div className="flex justify-between">
-                        <span className="text-slate-400">Name:</span>
-                        <span className="font-semibold text-slate-900">{selectedBooking.guestName}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-400">Phone:</span>
-                        <span className="font-semibold text-slate-900">{selectedBooking.phone}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-400">Date of Birth:</span>
-                        <span className="font-semibold text-slate-900">{selectedBooking.dob}</span>
-                      </div>
-                      <div className="flex justify-between gap-4">
-                        <span className="text-slate-400 shrink-0">Special Request:</span>
-                        <span className="font-semibold text-slate-900 text-right">
-                          {selectedBooking.specialRequests || "None"}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div>
-                    <h3
-                      className="text-[10px] uppercase tracking-wider font-bold mb-2.5"
-                      style={{ color: "#1E3A8A" }}
-                    >
-                      Operations Management
-                    </h3>
-                    <div className="space-y-2.5">
-                      {/* Check In Action */}
-                      {selectedBooking.bookingStatus === "Confirmed" && (
-                        <button
-                          onClick={() => handleStatusUpdate(selectedBooking.id || selectedBooking._id, "Checked In")}
-                          disabled={updateLoading}
-                          className="w-full flex items-center justify-center gap-2 rounded-xl text-white font-bold py-3 text-xs uppercase tracking-wider cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 active:scale-[0.98] disabled:opacity-50"
-                          style={{
-                            background: "linear-gradient(135deg, #1E3A8A, #1D4ED8)",
-                            boxShadow: "0 2px 10px rgba(29,78,216,0.28)",
-                          }}
-                        >
-                          <CheckCircle className="h-4 w-4" /> Check In Guest
-                        </button>
-                      )}
-
-                      {/* Check Out Action */}
-                      {selectedBooking.bookingStatus === "Checked In" && (
-                        <button
-                          onClick={() => handleStatusUpdate(selectedBooking.id || selectedBooking._id, "Checked Out")}
-                          disabled={updateLoading}
-                          className="w-full flex items-center justify-center gap-2 rounded-xl text-white font-bold py-3 text-xs uppercase tracking-wider cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 active:scale-[0.98] disabled:opacity-50"
-                          style={{
-                            background: "linear-gradient(135deg, #059669, #10B981)",
-                            boxShadow: "0 2px 10px rgba(5,150,105,0.3)",
-                          }}
-                        >
-                          <CheckCircle className="h-4 w-4" /> Check Out Guest (Collect Dues)
-                        </button>
-                      )}
-
-                      {/* Collect Balance separately */}
-                      {selectedBooking.bookingStatus !== "Cancelled" && selectedBooking.dueAmount > 0 && (
-                        <button
-                          onClick={() => handleCollectOutstanding(selectedBooking.id || selectedBooking._id)}
-                          disabled={updateLoading}
-                          className="w-full flex items-center justify-center gap-2 rounded-xl font-bold py-3 text-xs uppercase tracking-wider cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 active:scale-[0.98] disabled:opacity-50"
-                          style={{
-                            background: "rgba(217,119,6,0.08)",
-                            color: "#D97706",
-                            border: "1px solid rgba(217,119,6,0.22)",
-                          }}
-                        >
-                          <DollarSign className="h-4 w-4" /> Record On-Site Payment (₹{selectedBooking.dueAmount})
-                        </button>
-                      )}
-
-                      {/* Cancel Booking */}
-                      {selectedBooking.bookingStatus !== "Cancelled" &&
-                        selectedBooking.bookingStatus !== "Checked Out" && (
-                          <button
-                            onClick={() => {
-                              setConfirmState({
-                                isOpen: true,
-                                title: "Cancel Reservation",
-                                message: "Are you sure you want to cancel this booking?",
-                                confirmText: "Cancel Reservation",
-                                isDestructive: true,
-                                onConfirm: () => {
-                                  handleStatusUpdate(selectedBooking.id || selectedBooking._id, "Cancelled");
-                                },
-                              });
-                            }}
-                            disabled={updateLoading}
-                            className="w-full flex items-center justify-center gap-2 rounded-xl font-bold py-3 text-xs uppercase tracking-wider cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 active:scale-[0.98] disabled:opacity-50"
-                            style={{
-                              background: "rgba(220,38,38,0.08)",
-                              color: "#DC2626",
-                              border: "1px solid rgba(220,38,38,0.2)",
-                            }}
-                          >
-                            <XCircle className="h-4 w-4" /> Cancel Reservation
-                          </button>
-                        )}
-                    </div>
-                  </div>
-
-                  <div className="flex gap-3">
-                    <button
-                      onClick={handleDownload}
-                      disabled={pdfLoading}
-                      className="flex-1 flex items-center justify-center gap-2 rounded-xl text-xs font-bold uppercase tracking-wider py-3 cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:bg-blue-50 active:translate-y-0 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed"
-                      style={{
-                        background: "rgba(29,78,216,0.08)",
-                        color: "#1D4ED8",
-                        border: "1px solid rgba(29,78,216,0.15)",
-                      }}
-                    >
-                      {pdfLoading ? (
-                        <>
-                          <Loader2 className="h-4 w-4 animate-spin" /> Generating PDF...
-                        </>
-                      ) : (
-                        <>
-                          <Download className="h-4 w-4" /> Download PDF
-                        </>
-                      )}
-                    </button>
-                    <button
-                      onClick={() => window.print()}
-                      className="flex-1 flex items-center justify-center gap-2 rounded-xl text-xs font-bold uppercase tracking-wider py-3 cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:bg-slate-100 active:translate-y-0 active:scale-[0.98]"
-                      style={{
-                        background: "rgba(100,116,139,0.08)",
-                        color: "#475569",
-                        border: "1px solid rgba(100,116,139,0.15)",
-                      }}
-                    >
-                      <Printer className="h-4 w-4" /> Print Bill
-                    </button>
-                  </div>
-                </div>
-
-                {/* Right Column: Provisional Bill Visual (Print-Ready, Unchanged) */}
                 <div
-                  className="rounded-xl overflow-visible shadow-lg p-4 md:p-6 relative"
-                  style={{ background: "#ffffff", border: "1px solid #e2e8f0" }}
+                  className="booking-modal-dialog relative w-full max-w-6xl bg-white rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[92vh] border animate-scaleUp"
+                  style={{ borderColor: "rgba(29,78,216,0.14)", color: "#334155" }}
+                  onClick={(e) => e.stopPropagation()}
                 >
+                  {/* ── Navy Gradient Header (matches modified dashboard modals) ── */}
                   <div
-                    id="print-receipt-section"
-                    className="font-sans"
+                    className="px-5 sm:px-7 py-4 sm:py-5 flex items-start sm:items-center justify-between gap-4 text-white shrink-0 no-print"
                     style={{
-                      background: "#ffffff",
-                      color: "#0f172a",
-                      padding: "16px 20px 28px 20px",
-                      lineHeight: 1.5,
+                      background: "linear-gradient(135deg, #0D1B4A 0%, #132254 50%, #1E3A8A 100%)",
+                      borderBottom: "3px solid #DC2626",
                     }}
                   >
-                    {/* Bill header */}
-                    <div style={{ textAlign: "center", paddingBottom: "14px", borderBottom: "1px solid #e2e8f0" }}>
-                      <img
-                        src={HOTEL_LOGO_BASE64}
-                        alt="Hotel Devang Logo"
-                        style={{ height: "42px", width: "42px", objectFit: "contain", margin: "0 auto 6px", display: "block" }}
-                      />
-                      <span style={{ fontFamily: "Georgia, serif", fontSize: "1.25rem", fontWeight: 800, color: "#880000", letterSpacing: "1.5px", display: "block" }}>
-                        HOTEL DEVANG
-                      </span>
-                      <span style={{ fontFamily: "monospace", fontSize: "9px", color: "#64748b", fontWeight: 600, display: "block", marginTop: "2px" }}>
-                        GSTIN: 24AADFH4542D2ZU
-                      </span>
-                      <span style={{ fontSize: "9px", textTransform: "uppercase", letterSpacing: "0.5px", color: "#64748b", fontWeight: 600, display: "block", marginTop: "2px" }}>
-                        OPP CIRCUIT HOUSE, HOSPITAL RD, DWARKA, GUJARAT 361335
-                      </span>
-                      <span style={{ fontFamily: "monospace", fontSize: "10px", color: "#64748b", display: "block", marginTop: "3px" }}>
-                        Ph: +91 98244 02132
-                      </span>
-
-                      <div style={{ borderTop: "1.5px solid rgba(136,0,0,0.25)", borderBottom: "1.5px solid rgba(136,0,0,0.25)", padding: "5px 0", marginTop: "10px", background: "#fff8f8" }}>
-                        <span style={{ fontFamily: "Georgia, serif", fontSize: "11px", fontWeight: 800, color: "#880000", letterSpacing: "1px", textTransform: "uppercase", display: "block" }}>
-                          PROVISIONAL BILL
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <h2
+                          className="text-lg sm:text-xl font-bold flex items-center gap-2"
+                          style={{ fontFamily: "Georgia, serif" }}
+                        >
+                          <FileText className="h-5 w-5 text-blue-300 shrink-0" />
+                          <span>Reservation Information</span>
+                        </h2>
+                        <span className="font-mono text-xs font-bold bg-white/10 border border-white/15 text-blue-100 px-2.5 py-0.5 rounded-lg select-all">
+                          {b.bookingId}
+                        </span>
+                        <span
+                          className="inline-flex rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider border"
+                          style={{
+                            background: "rgba(255,255,255,0.12)",
+                            color: "#FFFFFF",
+                            borderColor: "rgba(255,255,255,0.22)",
+                          }}
+                        >
+                          {b.bookingStatus}
                         </span>
                       </div>
+                      <p className="text-xs text-blue-100/80 mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <span>Booked on {formatDateTime(b.createdAt)}</span>
+                        <span className="hidden sm:inline text-blue-300/50">•</span>
+                        <span>
+                          {formatDateShort(b.checkIn)} → {formatDateShort(b.checkOut)} ({nights}{" "}
+                          {nights === 1 ? "Night" : "Nights"})
+                        </span>
+                      </p>
                     </div>
 
-                    {/* Booking and bill metadata */}
-                    <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px solid #f1f5f9", padding: "12px 0", fontSize: "10.5px" }}>
-                      <div style={{ lineHeight: 1.75 }}>
-                        <div><span style={{ color: "#64748b" }}>Invoice Number:</span> <span style={{ fontWeight: 700, fontFamily: "monospace", color: "#0f172a", marginLeft: "4px" }}>{selectedBooking.bookingId}</span></div>
-                        <div><span style={{ color: "#64748b" }}>Guest Name:</span> <span style={{ fontWeight: 700, color: "#0f172a", marginLeft: "4px" }}>{selectedBooking.guestName}</span></div>
-                        <div><span style={{ color: "#64748b" }}>Contact:</span> <span style={{ fontWeight: 700, color: "#0f172a", marginLeft: "4px" }}>{selectedBooking.phone}</span></div>
+                    <button
+                      onClick={() => setModalOpen(false)}
+                      className="p-2 rounded-xl bg-white/10 text-white hover:bg-white/20 transition cursor-pointer shrink-0"
+                      aria-label="Close modal"
+                    >
+                      <X className="h-5 w-5" />
+                    </button>
+                  </div>
+
+                  {/* ── Scrollable Structured Body ── */}
+                  <div className="booking-modal-body p-4 sm:p-6 overflow-y-auto flex-1 space-y-5 bg-slate-50/60">
+                    {/* Top 4-Card Summary Strip */}
+                    <div className="grid gap-3 grid-cols-2 lg:grid-cols-4 no-print">
+                      <div className="bg-white p-3.5 rounded-xl border border-slate-100 shadow-sm">
+                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                          Stay Duration
+                        </span>
+                        <div className="mt-1 text-base font-bold text-slate-900">
+                          {nights} {nights === 1 ? "Night" : "Nights"}
+                        </div>
+                        <div className="text-[10px] text-slate-500 mt-0.5 truncate">
+                          {formatDateShort(b.checkIn)} – {formatDateShort(b.checkOut)}
+                        </div>
                       </div>
-                      <div style={{ textAlign: "right", lineHeight: 1.75 }}>
-                        <div><span style={{ color: "#64748b" }}>Date Issued:</span> <span style={{ fontWeight: 700, color: "#0f172a", marginLeft: "4px" }}>{new Date(selectedBooking.createdAt || new Date()).toLocaleDateString("en-US", { timeZone: "UTC" })}</span></div>
-                        <div><span style={{ color: "#64748b" }}>Check-In:</span> <span style={{ fontWeight: 700, color: "#0f172a", marginLeft: "4px" }}>{new Date(selectedBooking.checkIn).toLocaleDateString("en-US", { timeZone: "UTC" })}</span></div>
-                        <div><span style={{ color: "#64748b" }}>Check-Out:</span> <span style={{ fontWeight: 700, color: "#0f172a", marginLeft: "4px" }}>{new Date(selectedBooking.checkOut).toLocaleDateString("en-US", { timeZone: "UTC" })}</span></div>
+
+                      <div className="bg-white p-3.5 rounded-xl border border-slate-100 shadow-sm">
+                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                          Guests & Rooms
+                        </span>
+                        <div className="mt-1 text-base font-bold text-slate-900">
+                          {totalRoomsCount} {totalRoomsCount === 1 ? "Room" : "Rooms"}
+                          {totalGuestsCount > 0 ? ` · ${totalGuestsCount} Guests` : ""}
+                        </div>
+                        <div className="text-[10px] text-slate-500 mt-0.5 truncate">
+                          {b.assignedRoom
+                            ? `Assigned: Room ${b.assignedRoom}`
+                            : totalExtraMattresses > 0
+                            ? `${totalExtraMattresses} Extra Mattress${totalExtraMattresses > 1 ? "es" : ""}`
+                            : b.roomType}
+                        </div>
+                      </div>
+
+                      <div className="bg-white p-3.5 rounded-xl border border-slate-100 shadow-sm">
+                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                          Total Tariff
+                        </span>
+                        <div className="mt-1 text-base font-bold text-slate-900">
+                          ₹{(b.totalAmount || 0).toLocaleString("en-IN")}
+                        </div>
+                        <div className="text-[10px] text-emerald-600 font-semibold mt-0.5">
+                          ₹{(b.paidAmount || 0).toLocaleString("en-IN")} received
+                        </div>
+                      </div>
+
+                      <div
+                        className="p-3.5 rounded-xl border shadow-sm"
+                        style={
+                          (b.dueAmount || 0) > 0
+                            ? { background: "rgba(255,251,235,0.85)", borderColor: "rgba(217,119,6,0.22)" }
+                            : { background: "rgba(236,253,245,0.85)", borderColor: "rgba(5,150,105,0.22)" }
+                        }
+                      >
+                        <span
+                          className="text-[10px] font-bold uppercase tracking-wider"
+                          style={{ color: (b.dueAmount || 0) > 0 ? "#B45309" : "#047857" }}
+                        >
+                          {(b.dueAmount || 0) > 0 ? "Balance Due" : "Payment Status"}
+                        </span>
+                        <div
+                          className="mt-1 text-base font-black"
+                          style={{ color: (b.dueAmount || 0) > 0 ? "#B45309" : "#047857" }}
+                        >
+                          {(b.dueAmount || 0) > 0
+                            ? `₹${b.dueAmount.toLocaleString("en-IN")}`
+                            : "Fully Paid"}
+                        </div>
+                        <div
+                          className="text-[10px] font-semibold mt-0.5"
+                          style={{ color: (b.dueAmount || 0) > 0 ? "#D97706" : "#059669" }}
+                        >
+                          {paymentStatusLabel}
+                        </div>
                       </div>
                     </div>
 
-                    {/* Room items billing table */}
-                    <div style={{ marginTop: "14px" }}>
-                      <span style={{ fontSize: "10.5px", fontWeight: 800, color: "#880000", textTransform: "uppercase", letterSpacing: "1px", display: "block", marginBottom: "8px" }}>
-                        BILLING SUMMARY
-                      </span>
-
-                      <table style={{ width: "100%", fontSize: "10.5px", borderCollapse: "collapse" }}>
-                        <thead>
-                          <tr style={{ borderBottom: "1.5px solid #cbd5e1", color: "#64748b", textAlign: "left", fontWeight: 700 }}>
-                            <th style={{ paddingBottom: "6px" }}>Description</th>
-                            <th style={{ paddingBottom: "6px", textAlign: "center" }}>Nights</th>
-                            <th style={{ paddingBottom: "6px", textAlign: "right" }}>Rate</th>
-                            <th style={{ paddingBottom: "6px", textAlign: "right" }}>Amount</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {selectedBooking.rooms && selectedBooking.rooms.length > 0 ? (
-                            selectedBooking.rooms.map((room: any, index: number) => {
-                              const nights = getNights(selectedBooking.checkIn, selectedBooking.checkOut);
-                              const mattressCount = room.guests > 2 && room.roomType !== "Standard" ? room.guests - 2 : 0;
-                              return (
-                                <tr key={index} style={{ borderBottom: "1px solid #f1f5f9" }}>
-                                  <td style={{ padding: "7px 0", verticalAlign: "top" }}>
-                                    <div style={{ fontWeight: 600, color: "#0f172a" }}>
-                                      {room.quantity}x {room.roomType} ({room.selectedSubtype})
-                                      {mattressCount > 0 ? ` + ${mattressCount} Extra Mattress${mattressCount > 1 ? "es" : ""}` : ""}
-                                    </div>
-                                    <div style={{ fontSize: "9.5px", color: "#94a3b8", marginTop: "2px" }}>Capacity: {room.guests} Guests</div>
-                                  </td>
-                                  <td style={{ padding: "7px 0", textAlign: "center", color: "#334155", verticalAlign: "top" }}>{nights}</td>
-                                  <td style={{ padding: "7px 0", textAlign: "right", color: "#334155", verticalAlign: "top" }}>₹{room.pricePerNight}</td>
-                                  <td style={{ padding: "7px 0", textAlign: "right", fontWeight: 700, color: "#0f172a", verticalAlign: "top" }}>
-                                    ₹{room.pricePerNight * room.quantity * nights}
-                                  </td>
-                                </tr>
-                              );
-                            })
-                          ) : (
-                            <tr style={{ borderBottom: "1px solid #f1f5f9" }}>
-                              <td style={{ padding: "7px 0", fontWeight: 600, color: "#0f172a" }}>{selectedBooking.roomType} ({selectedBooking.selectedSubtype})</td>
-                              <td style={{ padding: "7px 0", textAlign: "center", color: "#334155" }}>{getNights(selectedBooking.checkIn, selectedBooking.checkOut)}</td>
-                              <td style={{ padding: "7px 0", textAlign: "right", color: "#334155" }}>₹{Math.round(selectedBooking.totalAmount / getNights(selectedBooking.checkIn, selectedBooking.checkOut))}</td>
-                              <td style={{ padding: "7px 0", textAlign: "right", fontWeight: 700, color: "#0f172a" }}>₹{selectedBooking.totalAmount}</td>
-                            </tr>
-                          )}
-                        </tbody>
-                      </table>
-                    </div>
-
-                    {/* Totals panel */}
-                    {(() => {
-                      const nights = getNights(selectedBooking.checkIn, selectedBooking.checkOut);
-                      const calculatedSubtotal =
-                        selectedBooking.rooms && selectedBooking.rooms.length > 0
-                          ? selectedBooking.rooms.reduce((acc: number, room: any) => acc + room.pricePerNight * room.quantity * nights, 0)
-                          : Math.round(selectedBooking.totalAmount / 1.05);
-                      const calculatedGst = Math.ceil(calculatedSubtotal * 0.05);
-
-                      return (
-                        <div style={{ borderTop: "1.5px solid #e2e8f0", paddingTop: "10px", marginTop: "10px", fontSize: "11px", lineHeight: 1.75 }}>
-                          <div style={{ display: "flex", justifyContent: "space-between", color: "#334155" }}>
-                            <span>Room Tariff Subtotal:</span>
-                            <span style={{ fontWeight: 600, color: "#0f172a" }}>₹{calculatedSubtotal}</span>
-                          </div>
-                          <div style={{ display: "flex", justifyContent: "space-between", color: "#334155", borderBottom: "1px solid #f1f5f9", paddingBottom: "4px" }}>
-                            <span>Mandatory GST (5%):</span>
-                            <span style={{ fontWeight: 600, color: "#0f172a" }}>₹{calculatedGst}</span>
-                          </div>
-                          <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, color: "#0f172a", marginTop: "4px" }}>
-                            <span>Total Staying Charges (incl. GST):</span>
-                            <span style={{ fontWeight: 800 }}>₹{selectedBooking.totalAmount}</span>
-                          </div>
-                          <div style={{ display: "flex", justifyContent: "space-between", color: "#16a34a", fontWeight: 600, marginTop: "2px" }}>
-                            <span>Advance Received Online (Razorpay):</span>
-                            <span>- ₹{selectedBooking.paidAmount}</span>
+                    {/* Main Two-Column Content */}
+                    <div className="grid gap-5 lg:grid-cols-12 items-start">
+                      {/* ── Left Column: Structured Guest Info + Stay + Payment + Actions ── */}
+                      <div className="lg:col-span-5 space-y-4 no-print">
+                        {/* Guest Profile Card */}
+                        <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
+                          <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+                            <h3
+                              className="text-[10px] uppercase tracking-wider font-bold flex items-center gap-1.5"
+                              style={{ color: "#1E3A8A" }}
+                            >
+                              <Users className="h-3.5 w-3.5" />
+                              Guest Information
+                            </h3>
+                            <span
+                              className="inline-flex rounded-full px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider border"
+                              style={{
+                                background: statusMeta.bg,
+                                color: statusMeta.color,
+                                borderColor: statusMeta.border,
+                              }}
+                            >
+                              {b.bookingStatus}
+                            </span>
                           </div>
 
-                          <div style={{ borderTop: "2.5px double #880000", paddingTop: "8px", marginTop: "8px", display: "flex", justifyContent: "space-between", fontFamily: "Georgia, serif", fontSize: "13px", fontWeight: 800, color: "#880000" }}>
-                            <span>BALANCE DUE AT CHECK-IN:</span>
-                            <span>₹{selectedBooking.dueAmount}</span>
-                          </div>
-
-                          <div style={{ borderTop: "1px dashed #cbd5e1", paddingTop: "10px", marginTop: "10px", fontSize: "10px", color: "#475569", lineHeight: 1.55 }}>
-                            <div style={{ display: "flex", justifyContent: "space-between" }}>
-                              <span style={{ fontWeight: 600, color: "#334155" }}>Check-In Time:</span>
-                              <span style={{ fontWeight: 700, color: "#0f172a" }}>12:30 PM onwards</span>
+                          <div className="p-4 space-y-4">
+                            {/* Avatar Header */}
+                            <div className="flex items-center gap-3">
+                              <div
+                                className="h-11 w-11 rounded-xl flex items-center justify-center text-sm font-bold shrink-0 text-white"
+                                style={{ background: "linear-gradient(135deg, #0D1B4A, #1D4ED8)" }}
+                              >
+                                {getInitials(b.guestName)}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="font-bold text-sm text-slate-900 truncate">
+                                  {b.guestName || "Guest"}
+                                </div>
+                                <a
+                                  href={`tel:${b.phone || ""}`}
+                                  className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-700 hover:underline mt-0.5"
+                                >
+                                  <Phone className="h-3 w-3" />
+                                  {b.phone || "No phone"}
+                                </a>
+                              </div>
                             </div>
-                            <div style={{ display: "flex", justifyContent: "space-between", marginTop: "2px" }}>
-                              <span style={{ fontWeight: 600, color: "#334155" }}>Check-Out Time:</span>
-                              <span style={{ fontWeight: 700, color: "#0f172a" }}>10:00 AM</span>
+
+                            {/* Detail Grid */}
+                            <div className="grid grid-cols-2 gap-2.5 text-xs">
+                              <div className="rounded-xl bg-slate-50 border border-slate-100 p-2.5">
+                                <span className="text-[10px] text-slate-400 flex items-center gap-1">
+                                  <Cake className="h-3 w-3" /> Date of Birth
+                                </span>
+                                <div className="font-semibold text-slate-800 mt-0.5">
+                                  {formattedDob}
+                                  {guestAge !== null && (
+                                    <span className="text-[10px] font-medium text-slate-500 ml-1">
+                                      ({guestAge} yrs)
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="rounded-xl bg-slate-50 border border-slate-100 p-2.5">
+                                <span className="text-[10px] text-slate-400 flex items-center gap-1">
+                                  <Hash className="h-3 w-3" /> Booking Ref
+                                </span>
+                                <div className="font-mono font-bold text-blue-700 mt-0.5 text-[11px] truncate select-all">
+                                  {b.bookingId}
+                                </div>
+                              </div>
+
+                              <div className="rounded-xl bg-slate-50 border border-slate-100 p-2.5">
+                                <span className="text-[10px] text-slate-400 flex items-center gap-1">
+                                  <Users className="h-3 w-3" /> Total Guests
+                                </span>
+                                <div className="font-semibold text-slate-800 mt-0.5">
+                                  {totalGuestsCount > 0 ? `${totalGuestsCount} Guests` : "Standard"}
+                                </div>
+                              </div>
+
+                              <div className="rounded-xl bg-slate-50 border border-slate-100 p-2.5">
+                                <span className="text-[10px] text-slate-400 flex items-center gap-1">
+                                  <DoorOpen className="h-3 w-3" /> Assigned Room
+                                </span>
+                                <div className="font-semibold text-slate-800 mt-0.5">
+                                  {b.assignedRoom || "At Check-In"}
+                                </div>
+                              </div>
                             </div>
-                            <p style={{ fontSize: "9px", color: "#64748b", fontStyle: "italic", margin: "4px 0 0 0", lineHeight: 1.4 }}>
-                              * Note: 24-hour stay/booking service is not available. Standard check-in and check-out timings apply strictly.
-                            </p>
+
+                            {/* Special Request */}
+                            <div
+                              className="rounded-xl p-3 text-xs border"
+                              style={
+                                b.specialRequests
+                                  ? {
+                                      background: "rgba(255,251,235,0.8)",
+                                      borderColor: "rgba(217,119,6,0.22)",
+                                    }
+                                  : {
+                                      background: "#F8FAFC",
+                                      borderColor: "#E2E8F0",
+                                    }
+                              }
+                            >
+                              <span
+                                className="text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5"
+                                style={{ color: b.specialRequests ? "#B45309" : "#64748B" }}
+                              >
+                                <MessageSquare className="h-3 w-3" />
+                                Special Request
+                              </span>
+                              <p
+                                className="mt-1 font-medium leading-relaxed"
+                                style={{ color: b.specialRequests ? "#78350F" : "#94A3B8" }}
+                              >
+                                {b.specialRequests || "No special requests provided by the guest."}
+                              </p>
+                            </div>
                           </div>
                         </div>
-                      );
-                    })()}
+
+                        {/* Stay & Room Allocation Card */}
+                        <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
+                          <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+                            <h3
+                              className="text-[10px] uppercase tracking-wider font-bold flex items-center gap-1.5"
+                              style={{ color: "#1E3A8A" }}
+                            >
+                              <BedDouble className="h-3.5 w-3.5" />
+                              Stay & Room Allocation
+                            </h3>
+                            <span className="text-[10px] font-bold bg-blue-50 text-blue-700 px-2 py-0.5 rounded-md">
+                              {totalRoomsCount} {totalRoomsCount === 1 ? "Room" : "Rooms"}
+                            </span>
+                          </div>
+
+                          <div className="p-4 space-y-3 text-xs">
+                            <div className="flex items-center justify-between gap-2 rounded-xl bg-slate-50 border border-slate-100 p-3">
+                              <div>
+                                <div className="text-[10px] text-slate-400 uppercase font-bold">Check-In</div>
+                                <div className="font-bold text-slate-900 mt-0.5">{formatDateShort(b.checkIn)}</div>
+                                <div className="text-[10px] text-slate-500">12:30 PM onwards</div>
+                              </div>
+                              <div className="flex flex-col items-center px-2">
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-700">
+                                  {nights}N
+                                </span>
+                                <ArrowRight className="h-3.5 w-3.5 text-slate-300 mt-1" />
+                              </div>
+                              <div className="text-right">
+                                <div className="text-[10px] text-slate-400 uppercase font-bold">Check-Out</div>
+                                <div className="font-bold text-slate-900 mt-0.5">{formatDateShort(b.checkOut)}</div>
+                                <div className="text-[10px] text-slate-500">10:00 AM</div>
+                              </div>
+                            </div>
+
+                            <div className="space-y-2">
+                              {roomsList.length > 0 ? (
+                                roomsList.map((room: any, idx: number) => {
+                                  const mattressCount =
+                                    room.guests > 2 && room.roomType !== "Standard" ? room.guests - 2 : 0;
+                                  return (
+                                    <div
+                                      key={idx}
+                                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-100 bg-white px-3 py-2.5"
+                                    >
+                                      <div className="min-w-0">
+                                        <div className="font-semibold text-slate-900 truncate">
+                                          {room.quantity || 1}× {room.roomType} ({room.selectedSubtype})
+                                        </div>
+                                        <div className="text-[10px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-2">
+                                          <span>{room.guests} Guests</span>
+                                          {mattressCount > 0 && (
+                                            <span className="text-amber-700 font-semibold">
+                                              +{mattressCount} Extra Mattress{mattressCount > 1 ? "es" : ""}
+                                            </span>
+                                          )}
+                                        </div>
+                                      </div>
+                                      <div className="text-right shrink-0">
+                                        <div className="font-bold text-slate-900">
+                                          ₹{room.pricePerNight * (room.quantity || 1) * nights}
+                                        </div>
+                                        <div className="text-[10px] text-slate-400">
+                                          ₹{room.pricePerNight}/night
+                                        </div>
+                                      </div>
+                                    </div>
+                                  );
+                                })
+                              ) : (
+                                <div className="flex items-center justify-between rounded-xl border border-slate-100 bg-white px-3 py-2.5">
+                                  <span className="font-semibold text-slate-900">
+                                    {b.roomType} ({b.selectedSubtype || "AC"})
+                                  </span>
+                                  <span className="font-bold text-slate-900">₹{b.totalAmount}</span>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Payment Breakdown Card */}
+                        <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
+                          <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+                            <h3
+                              className="text-[10px] uppercase tracking-wider font-bold flex items-center gap-1.5"
+                              style={{ color: "#1E3A8A" }}
+                            >
+                              <CreditCard className="h-3.5 w-3.5" />
+                              Payment & Transaction
+                            </h3>
+                            <span
+                              className="inline-flex rounded-full px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider border"
+                              style={{
+                                background: paymentBadgeStyle.bg,
+                                color: paymentBadgeStyle.color,
+                                borderColor: paymentBadgeStyle.border,
+                              }}
+                            >
+                              {paymentStatusLabel}
+                            </span>
+                          </div>
+
+                          <div className="p-4 space-y-3 text-xs">
+                            <div className="space-y-1.5">
+                              <div className="flex justify-between text-slate-500">
+                                <span>Payment Progress</span>
+                                <span className="font-bold text-slate-800">{paidPct}%</span>
+                              </div>
+                              <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
+                                <div
+                                  className="h-full rounded-full transition-all"
+                                  style={{
+                                    width: `${b.bookingStatus === "Cancelled" ? 0 : paidPct}%`,
+                                    background: (b.dueAmount || 0) > 0 ? "#D97706" : "#059669",
+                                  }}
+                                />
+                              </div>
+                            </div>
+
+                            {(b.razorpayPaymentId || b.razorpayOrderId) && (
+                              <div className="rounded-xl bg-slate-50 border border-slate-100 p-2.5 space-y-1 font-mono text-[10px]">
+                                {b.razorpayPaymentId && (
+                                  <div className="flex justify-between gap-2">
+                                    <span className="text-slate-400 font-sans">Payment ID:</span>
+                                    <span className="font-semibold text-slate-700 select-all truncate">
+                                      {b.razorpayPaymentId}
+                                    </span>
+                                  </div>
+                                )}
+                                {b.razorpayOrderId && (
+                                  <div className="flex justify-between gap-2">
+                                    <span className="text-slate-400 font-sans">Order ID:</span>
+                                    <span className="font-semibold text-slate-700 select-all truncate">
+                                      {b.razorpayOrderId}
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            <div className="flex justify-between items-center text-[10px] text-slate-400 pt-1">
+                              <span className="flex items-center gap-1">
+                                <Calendar className="h-3 w-3" /> Last Updated
+                              </span>
+                              <span>{formatDateTime(b.updatedAt || b.createdAt)}</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Operations Management Card */}
+                        <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-4 space-y-2.5">
+                          <h3
+                            className="text-[10px] uppercase tracking-wider font-bold mb-1"
+                            style={{ color: "#1E3A8A" }}
+                          >
+                            Operations Management
+                          </h3>
+
+                          {b.bookingStatus === "Confirmed" && (
+                            <button
+                              onClick={() => handleStatusUpdate(b.id || b._id, "Checked In")}
+                              disabled={updateLoading}
+                              className="w-full flex items-center justify-center gap-2 rounded-xl text-white font-bold py-2.5 text-xs uppercase tracking-wider cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 active:scale-[0.98] disabled:opacity-50"
+                              style={{
+                                background: "linear-gradient(135deg, #1E3A8A, #1D4ED8)",
+                                boxShadow: "0 2px 10px rgba(29,78,216,0.28)",
+                              }}
+                            >
+                              <CheckCircle className="h-4 w-4" /> Check In Guest
+                            </button>
+                          )}
+
+                          {b.bookingStatus === "Checked In" && (
+                            <button
+                              onClick={() => handleStatusUpdate(b.id || b._id, "Checked Out")}
+                              disabled={updateLoading}
+                              className="w-full flex items-center justify-center gap-2 rounded-xl text-white font-bold py-2.5 text-xs uppercase tracking-wider cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 active:scale-[0.98] disabled:opacity-50"
+                              style={{
+                                background: "linear-gradient(135deg, #059669, #10B981)",
+                                boxShadow: "0 2px 10px rgba(5,150,105,0.3)",
+                              }}
+                            >
+                              <CheckCircle className="h-4 w-4" /> Check Out Guest (Collect Dues)
+                            </button>
+                          )}
+
+                          {b.bookingStatus !== "Cancelled" && b.dueAmount > 0 && (
+                            <button
+                              onClick={() => handleCollectOutstanding(b.id || b._id)}
+                              disabled={updateLoading}
+                              className="w-full flex items-center justify-center gap-2 rounded-xl font-bold py-2.5 text-xs uppercase tracking-wider cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 active:scale-[0.98] disabled:opacity-50"
+                              style={{
+                                background: "rgba(217,119,6,0.08)",
+                                color: "#D97706",
+                                border: "1px solid rgba(217,119,6,0.22)",
+                              }}
+                            >
+                              <DollarSign className="h-4 w-4" /> Record On-Site Payment (₹{b.dueAmount})
+                            </button>
+                          )}
+
+                          {b.bookingStatus !== "Cancelled" && b.bookingStatus !== "Checked Out" && (
+                            <button
+                              onClick={() => {
+                                setConfirmState({
+                                  isOpen: true,
+                                  title: "Cancel Reservation",
+                                  message: "Are you sure you want to cancel this booking?",
+                                  confirmText: "Cancel Reservation",
+                                  isDestructive: true,
+                                  onConfirm: () => {
+                                    handleStatusUpdate(b.id || b._id, "Cancelled");
+                                  },
+                                });
+                              }}
+                              disabled={updateLoading}
+                              className="w-full flex items-center justify-center gap-2 rounded-xl font-bold py-2.5 text-xs uppercase tracking-wider cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 active:scale-[0.98] disabled:opacity-50"
+                              style={{
+                                background: "rgba(220,38,38,0.08)",
+                                color: "#DC2626",
+                                border: "1px solid rgba(220,38,38,0.2)",
+                              }}
+                            >
+                              <XCircle className="h-4 w-4" /> Cancel Reservation
+                            </button>
+                          )}
+
+                          <div className="flex gap-2.5 pt-1">
+                            <button
+                              onClick={handleDownload}
+                              disabled={pdfLoading}
+                              className="flex-1 flex items-center justify-center gap-1.5 rounded-xl text-[11px] font-bold uppercase tracking-wider py-2.5 cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:bg-blue-50 active:translate-y-0 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed"
+                              style={{
+                                background: "rgba(29,78,216,0.08)",
+                                color: "#1D4ED8",
+                                border: "1px solid rgba(29,78,216,0.15)",
+                              }}
+                            >
+                              {pdfLoading ? (
+                                <>
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" /> Generating...
+                                </>
+                              ) : (
+                                <>
+                                  <Download className="h-3.5 w-3.5" /> Download PDF
+                                </>
+                              )}
+                            </button>
+                            <button
+                              onClick={() => window.print()}
+                              className="flex-1 flex items-center justify-center gap-1.5 rounded-xl text-[11px] font-bold uppercase tracking-wider py-2.5 cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:bg-slate-100 active:translate-y-0 active:scale-[0.98]"
+                              style={{
+                                background: "rgba(100,116,139,0.08)",
+                                color: "#475569",
+                                border: "1px solid rgba(100,116,139,0.15)",
+                              }}
+                            >
+                              <Printer className="h-3.5 w-3.5" /> Print Bill
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* ── Right Column: Provisional Bill / Invoice Visual (Print & PDF Ready) ── */}
+                      <div className="lg:col-span-7">
+                        <div
+                          className="rounded-2xl overflow-visible shadow-sm p-3 sm:p-5 relative"
+                          style={{ background: "#ffffff", border: "1px solid #e2e8f0" }}
+                        >
+                          <div
+                            id="print-receipt-section"
+                            className="font-sans"
+                            style={{
+                              background: "#ffffff",
+                              color: "#0f172a",
+                              padding: "16px 20px 28px 20px",
+                              lineHeight: 1.5,
+                            }}
+                          >
+                            {/* Bill header */}
+                            <div style={{ textAlign: "center", paddingBottom: "14px", borderBottom: "1px solid #e2e8f0" }}>
+                              <img
+                                src={HOTEL_LOGO_BASE64}
+                                alt="Hotel Devang Logo"
+                                style={{ height: "42px", width: "42px", objectFit: "contain", margin: "0 auto 6px", display: "block" }}
+                              />
+                              <span style={{ fontFamily: "Georgia, serif", fontSize: "1.25rem", fontWeight: 800, color: "#880000", letterSpacing: "1.5px", display: "block" }}>
+                                HOTEL DEVANG
+                              </span>
+                              <span style={{ fontFamily: "monospace", fontSize: "9px", color: "#64748b", fontWeight: 600, display: "block", marginTop: "2px" }}>
+                                GSTIN: 24AADFH4542D2ZU
+                              </span>
+                              <span style={{ fontSize: "9px", textTransform: "uppercase", letterSpacing: "0.5px", color: "#64748b", fontWeight: 600, display: "block", marginTop: "2px" }}>
+                                OPP CIRCUIT HOUSE, HOSPITAL RD, DWARKA, GUJARAT 361335
+                              </span>
+                              <span style={{ fontFamily: "monospace", fontSize: "10px", color: "#64748b", display: "block", marginTop: "3px" }}>
+                                Ph: +91 98244 02132
+                              </span>
+
+                              <div style={{ borderTop: "1.5px solid rgba(136,0,0,0.25)", borderBottom: "1.5px solid rgba(136,0,0,0.25)", padding: "5px 0", marginTop: "10px", background: "#fff8f8" }}>
+                                <span style={{ fontFamily: "Georgia, serif", fontSize: "11px", fontWeight: 800, color: "#880000", letterSpacing: "1px", textTransform: "uppercase", display: "block" }}>
+                                  PROVISIONAL BILL
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* Guest & Booking Information Grid */}
+                            <div style={{ display: "flex", justifyContent: "space-between", gap: "16px", borderBottom: "1px solid #f1f5f9", padding: "12px 0", fontSize: "10.5px" }}>
+                              <div style={{ lineHeight: 1.75 }}>
+                                <div style={{ fontSize: "9px", fontWeight: 800, color: "#880000", textTransform: "uppercase", letterSpacing: "0.8px", marginBottom: "3px" }}>
+                                  Guest Details
+                                </div>
+                                <div>
+                                  <span style={{ color: "#64748b" }}>Guest Name:</span>{" "}
+                                  <span style={{ fontWeight: 700, color: "#0f172a" }}>{b.guestName}</span>
+                                </div>
+                                <div>
+                                  <span style={{ color: "#64748b" }}>Contact:</span>{" "}
+                                  <span style={{ fontWeight: 700, color: "#0f172a" }}>{b.phone}</span>
+                                </div>
+                                {b.dob && (
+                                  <div>
+                                    <span style={{ color: "#64748b" }}>Date of Birth:</span>{" "}
+                                    <span style={{ fontWeight: 700, color: "#0f172a" }}>
+                                      {formattedDob}
+                                      {guestAge !== null ? ` (${guestAge} yrs)` : ""}
+                                    </span>
+                                  </div>
+                                )}
+                                <div>
+                                  <span style={{ color: "#64748b" }}>Guests / Rooms:</span>{" "}
+                                  <span style={{ fontWeight: 700, color: "#0f172a" }}>
+                                    {totalGuestsCount > 0 ? `${totalGuestsCount} Guests, ` : ""}
+                                    {totalRoomsCount} {totalRoomsCount === 1 ? "Room" : "Rooms"}
+                                  </span>
+                                </div>
+                                {b.assignedRoom && (
+                                  <div>
+                                    <span style={{ color: "#64748b" }}>Assigned Room:</span>{" "}
+                                    <span style={{ fontWeight: 700, color: "#0f172a" }}>{b.assignedRoom}</span>
+                                  </div>
+                                )}
+                              </div>
+
+                              <div style={{ textAlign: "right", lineHeight: 1.75 }}>
+                                <div style={{ fontSize: "9px", fontWeight: 800, color: "#880000", textTransform: "uppercase", letterSpacing: "0.8px", marginBottom: "3px" }}>
+                                  Invoice Details
+                                </div>
+                                <div>
+                                  <span style={{ color: "#64748b" }}>Invoice No.:</span>{" "}
+                                  <span style={{ fontWeight: 700, fontFamily: "monospace", color: "#0f172a" }}>{b.bookingId}</span>
+                                </div>
+                                <div>
+                                  <span style={{ color: "#64748b" }}>Date Issued:</span>{" "}
+                                  <span style={{ fontWeight: 700, color: "#0f172a" }}>
+                                    {new Date(b.createdAt || new Date()).toLocaleDateString("en-IN", { timeZone: "UTC" })}
+                                  </span>
+                                </div>
+                                <div>
+                                  <span style={{ color: "#64748b" }}>Check-In:</span>{" "}
+                                  <span style={{ fontWeight: 700, color: "#0f172a" }}>
+                                    {new Date(b.checkIn).toLocaleDateString("en-IN", { timeZone: "UTC" })}
+                                  </span>
+                                </div>
+                                <div>
+                                  <span style={{ color: "#64748b" }}>Check-Out:</span>{" "}
+                                  <span style={{ fontWeight: 700, color: "#0f172a" }}>
+                                    {new Date(b.checkOut).toLocaleDateString("en-IN", { timeZone: "UTC" })}
+                                  </span>
+                                </div>
+                                <div>
+                                  <span style={{ color: "#64748b" }}>Status:</span>{" "}
+                                  <span style={{ fontWeight: 700, color: "#0f172a" }}>
+                                    {b.bookingStatus} · {paymentStatusLabel}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Special Request & Online Payment Ref on Invoice */}
+                            {(b.specialRequests || b.razorpayPaymentId) && (
+                              <div style={{ marginTop: "10px", padding: "8px 10px", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "6px", fontSize: "9.5px", lineHeight: 1.5, color: "#334155" }}>
+                                {b.specialRequests && (
+                                  <div>
+                                    <span style={{ fontWeight: 700, color: "#0f172a" }}>Special Request: </span>
+                                    <span>{b.specialRequests}</span>
+                                  </div>
+                                )}
+                                {b.razorpayPaymentId && (
+                                  <div style={{ marginTop: b.specialRequests ? "3px" : 0 }}>
+                                    <span style={{ fontWeight: 700, color: "#0f172a" }}>Online Payment Ref: </span>
+                                    <span style={{ fontFamily: "monospace" }}>{b.razorpayPaymentId}</span>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            {/* Room items billing table */}
+                            <div style={{ marginTop: "14px" }}>
+                              <span style={{ fontSize: "10.5px", fontWeight: 800, color: "#880000", textTransform: "uppercase", letterSpacing: "1px", display: "block", marginBottom: "8px" }}>
+                                BILLING SUMMARY
+                              </span>
+
+                              <table style={{ width: "100%", fontSize: "10.5px", borderCollapse: "collapse" }}>
+                                <thead>
+                                  <tr style={{ borderBottom: "1.5px solid #cbd5e1", color: "#64748b", textAlign: "left", fontWeight: 700 }}>
+                                    <th style={{ paddingBottom: "6px" }}>Description</th>
+                                    <th style={{ paddingBottom: "6px", textAlign: "center" }}>Nights</th>
+                                    <th style={{ paddingBottom: "6px", textAlign: "right" }}>Rate</th>
+                                    <th style={{ paddingBottom: "6px", textAlign: "right" }}>Amount</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {roomsList.length > 0 ? (
+                                    roomsList.map((room: any, index: number) => {
+                                      const mattressCount =
+                                        room.guests > 2 && room.roomType !== "Standard" ? room.guests - 2 : 0;
+                                      return (
+                                        <tr key={index} style={{ borderBottom: "1px solid #f1f5f9" }}>
+                                          <td style={{ padding: "7px 0", verticalAlign: "top" }}>
+                                            <div style={{ fontWeight: 600, color: "#0f172a" }}>
+                                              {room.quantity}x {room.roomType} ({room.selectedSubtype})
+                                              {mattressCount > 0
+                                                ? ` + ${mattressCount} Extra Mattress${mattressCount > 1 ? "es" : ""}`
+                                                : ""}
+                                            </div>
+                                            <div style={{ fontSize: "9.5px", color: "#94a3b8", marginTop: "2px" }}>
+                                              Capacity: {room.guests} Guests
+                                            </div>
+                                          </td>
+                                          <td style={{ padding: "7px 0", textAlign: "center", color: "#334155", verticalAlign: "top" }}>
+                                            {nights}
+                                          </td>
+                                          <td style={{ padding: "7px 0", textAlign: "right", color: "#334155", verticalAlign: "top" }}>
+                                            ₹{room.pricePerNight}
+                                          </td>
+                                          <td style={{ padding: "7px 0", textAlign: "right", fontWeight: 700, color: "#0f172a", verticalAlign: "top" }}>
+                                            ₹{room.pricePerNight * room.quantity * nights}
+                                          </td>
+                                        </tr>
+                                      );
+                                    })
+                                  ) : (
+                                    <tr style={{ borderBottom: "1px solid #f1f5f9" }}>
+                                      <td style={{ padding: "7px 0", fontWeight: 600, color: "#0f172a" }}>
+                                        {b.roomType} ({b.selectedSubtype})
+                                      </td>
+                                      <td style={{ padding: "7px 0", textAlign: "center", color: "#334155" }}>{nights}</td>
+                                      <td style={{ padding: "7px 0", textAlign: "right", color: "#334155" }}>
+                                        ₹{Math.round(b.totalAmount / nights)}
+                                      </td>
+                                      <td style={{ padding: "7px 0", textAlign: "right", fontWeight: 700, color: "#0f172a" }}>
+                                        ₹{b.totalAmount}
+                                      </td>
+                                    </tr>
+                                  )}
+                                </tbody>
+                              </table>
+                            </div>
+
+                            {/* Totals panel */}
+                            <div style={{ borderTop: "1.5px solid #e2e8f0", paddingTop: "10px", marginTop: "10px", fontSize: "11px", lineHeight: 1.75 }}>
+                              <div style={{ display: "flex", justifyContent: "space-between", color: "#334155" }}>
+                                <span>Room Tariff Subtotal:</span>
+                                <span style={{ fontWeight: 600, color: "#0f172a" }}>₹{calculatedSubtotal}</span>
+                              </div>
+                              <div style={{ display: "flex", justifyContent: "space-between", color: "#334155", borderBottom: "1px solid #f1f5f9", paddingBottom: "4px" }}>
+                                <span>Mandatory GST (5%):</span>
+                                <span style={{ fontWeight: 600, color: "#0f172a" }}>₹{calculatedGst}</span>
+                              </div>
+                              <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, color: "#0f172a", marginTop: "4px" }}>
+                                <span>Total Staying Charges (incl. GST):</span>
+                                <span style={{ fontWeight: 800 }}>₹{b.totalAmount}</span>
+                              </div>
+                              <div style={{ display: "flex", justifyContent: "space-between", color: "#16a34a", fontWeight: 600, marginTop: "2px" }}>
+                                <span>Advance Received Online (Razorpay):</span>
+                                <span>- ₹{b.paidAmount}</span>
+                              </div>
+
+                              <div style={{ borderTop: "2.5px double #880000", paddingTop: "8px", marginTop: "8px", display: "flex", justifyContent: "space-between", fontFamily: "Georgia, serif", fontSize: "13px", fontWeight: 800, color: "#880000" }}>
+                                <span>BALANCE DUE AT CHECK-IN:</span>
+                                <span>₹{b.dueAmount}</span>
+                              </div>
+
+                              <div style={{ borderTop: "1px dashed #cbd5e1", paddingTop: "10px", marginTop: "10px", fontSize: "10px", color: "#475569", lineHeight: 1.55 }}>
+                                <div style={{ display: "flex", justifyContent: "space-between" }}>
+                                  <span style={{ fontWeight: 600, color: "#334155" }}>Check-In Time:</span>
+                                  <span style={{ fontWeight: 700, color: "#0f172a" }}>12:30 PM onwards</span>
+                                </div>
+                                <div style={{ display: "flex", justifyContent: "space-between", marginTop: "2px" }}>
+                                  <span style={{ fontWeight: 600, color: "#334155" }}>Check-Out Time:</span>
+                                  <span style={{ fontWeight: 700, color: "#0f172a" }}>10:00 AM</span>
+                                </div>
+                                <p style={{ fontSize: "9px", color: "#64748b", fontStyle: "italic", margin: "4px 0 0 0", lineHeight: 1.4 }}>
+                                  * Note: 24-hour stay/booking service is not available. Standard check-in and check-out timings apply strictly.
+                                </p>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
-          </div>,
+            );
+          })(),
           document.body
         )}
 

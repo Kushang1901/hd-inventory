@@ -77,11 +77,13 @@ export async function GET(request: Request) {
       };
     });
 
-    return corsResponse(NextResponse.json({
+    const res = NextResponse.json({
       success: true,
       date: targetDate.toISOString().split("T")[0],
       prices: mergedPrices
-    }));
+    });
+    res.headers.set("Cache-Control", "public, s-maxage=30, stale-while-revalidate=60");
+    return corsResponse(res);
 
   } catch (err: any) {
     return corsResponse(NextResponse.json({ success: false, error: err.message }, { status: 500 }));

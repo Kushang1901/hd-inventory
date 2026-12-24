@@ -6,12 +6,16 @@ export async function OPTIONS() {
   return handleOptions();
 }
 
+let hasSyncedBlockedDates = false;
+
 export async function GET() {
   try {
     await connectToDatabase();
 
-    // Auto-seed/verify blocked dates on live Atlas database to synchronize registry
+    // Run blocked-date sync at most once per server instance instead of on every visitor request.
     const seedBlocks = async () => {
+      if (hasSyncedBlockedDates) return;
+      hasSyncedBlockedDates = true;
       const blockedRanges = [
         { startDate: "2026-05-23T00:00:00.000Z", endDate: "2026-06-14T23:59:59.999Z", roomType: "All", reason: "......." },
         { startDate: "2026-05-23T00:00:00.000Z", endDate: "2026-05-23T23:59:59.999Z", roomType: "All", reason: "" },
@@ -46,7 +50,10 @@ export async function GET() {
       }
     };
 
-    await seedBlocks().catch(err => console.error("Blocked Dates Auto-seeding error:", err));
+    await seedBlocks().catch(err => {
+      hasSyncedBlockedDates = false;
+      console.error("Blocked Dates Auto-seeding error:", err);
+    });
     
     // Fetch only check-in, check-out and room parameters for privacy compliance
     const bookings = await prisma.booking.findMany({
@@ -64,12 +71,14 @@ export async function GET() {
     const blocks = await prisma.blockedDate.findMany();
     const restrictions = await prisma.roomRestriction.findMany();
 
-    return corsResponse(NextResponse.json({
+    const res = NextResponse.json({
       success: true,
       bookings,
       blocks,
       restrictions
-    }));
+    });
+    res.headers.set("Cache-Control", "public, s-maxage=15, stale-while-revalidate=30");
+    return corsResponse(res);
   } catch (err: any) {
     return corsResponse(NextResponse.json({ success: false, error: err.message }, { status: 500 }));
   }

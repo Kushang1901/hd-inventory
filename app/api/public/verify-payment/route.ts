@@ -1,15 +1,21 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import crypto from "crypto";
 import { connectToDatabase, prisma } from "@/lib/db";
 import { corsResponse, handleOptions } from "@/lib/cors";
 import {
   TOTAL_CAPACITIES,
   createEmptyBookedCounts,
-  accumulateBookingRoomCounts,
-  computeRestrictionBlockedCounts,
   getNightlyRoomRate,
   normalizeRoomType,
 } from "@/lib/roomTypes";
+import {
+  InventoryConflictError,
+  computeLiveInventory,
+  generateUniqueBookingId,
+  getLockKeysForRooms,
+  isDuplicateKeyError,
+  withInventoryLocks,
+} from "@/lib/inventoryLock";
 
 export async function OPTIONS() {
   return handleOptions();
@@ -144,6 +150,54 @@ async function sendOwnerTelegramNotification(booking: any) {
   }
 }
 
+async function sendOwnerTelegramConflictAlert(details: {
+  guestName: string;
+  phone: string;
+  razorpayPaymentId: string;
+  razorpayOrderId: string;
+  checkInStr: string;
+  checkOutStr: string;
+  reason: string;
+}) {
+  const botToken = process.env.TELEGRAM_BOT_TOKEN;
+  if (!botToken) return;
+
+  let chatIds: string[] = [];
+  try {
+    const subscribers = await prisma.telegramSubscriber.findMany();
+    chatIds = subscribers.map((sub: any) => sub.chatId);
+  } catch {}
+  if (chatIds.length === 0 && process.env.TELEGRAM_CHAT_ID) {
+    chatIds.push(process.env.TELEGRAM_CHAT_ID);
+  }
+  if (chatIds.length === 0) return;
+
+  const esc = (t: string) =>
+    (t || "").toString().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+  const htmlMessage =
+    `<b>⚠️ URGENT: PAYMENT CONFLICT ALERT ⚠️</b>\n\n` +
+    `A guest's Razorpay payment succeeded, but the room could not be auto-confirmed:\n\n` +
+    `• <b>Reason:</b> ${esc(details.reason)}\n` +
+    `• <b>Guest:</b> ${esc(details.guestName)}\n` +
+    `• <b>Phone:</b> ${esc(details.phone)}\n` +
+    `• <b>Dates:</b> ${esc(details.checkInStr)} to ${esc(details.checkOutStr)}\n` +
+    `• <b>Payment ID:</b> <code>${esc(details.razorpayPaymentId)}</code>\n` +
+    `• <b>Order ID:</b> <code>${esc(details.razorpayOrderId)}</code>\n\n` +
+    `Please contact the guest immediately to arrange a room or process a refund in Razorpay.`;
+
+  const url = `https://api.telegram.org/bot${botToken}/sendMessage`;
+  for (const cid of chatIds) {
+    try {
+      await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: cid, text: htmlMessage, parse_mode: "HTML" }),
+      });
+    } catch {}
+  }
+}
+
 export async function POST(request: Request) {
   try {
     await connectToDatabase();
@@ -189,6 +243,10 @@ export async function POST(request: Request) {
     const checkIn = new Date(checkInStr.split("T")[0] + "T00:00:00.000Z");
     const checkOut = new Date(checkOutStr.split("T")[0] + "T00:00:00.000Z");
 
+    if (isNaN(checkIn.getTime()) || isNaN(checkOut.getTime()) || checkIn >= checkOut) {
+      return corsResponse(NextResponse.json({ success: false, error: "Invalid booking dates" }, { status: 400 }));
+    }
+
     // Enforce 3-month rolling booking window limit
     const maxFutureDate = new Date();
     maxFutureDate.setUTCMonth(maxFutureDate.getUTCMonth() + 3);
@@ -197,53 +255,29 @@ export async function POST(request: Request) {
       return corsResponse(NextResponse.json({ success: false, error: "Bookings are only allowed within the next 3 months." }, { status: 400 }));
     }
 
-    // Secondary Overbooking Validation Checks
-    const activeOverlappingBookings = await prisma.booking.findMany({
+    // Fast idempotency check: if this payment/order was already confirmed, return it.
+    const existingPayment = await prisma.booking.findFirst({
       where: {
-        bookingStatus: { not: "Cancelled" },
-        checkIn: { lt: checkOut },
-        checkOut: { gt: checkIn }
-      }
+        OR: [
+          { razorpayPaymentId: razorpay_payment_id },
+          { razorpayOrderId: razorpay_order_id },
+        ],
+      },
     });
-
-    const totalCapacities: { [key: string]: number } = { ...TOTAL_CAPACITIES };
-
-    const bookedCounts: { [key: string]: number } = createEmptyBookedCounts();
-
-    activeOverlappingBookings.forEach((b: any) => {
-      accumulateBookingRoomCounts(b, bookedCounts);
-    });
+    if (existingPayment) {
+      return corsResponse(NextResponse.json({
+        success: true,
+        alreadyProcessed: true,
+        message: "Payment already verified and booking confirmed!",
+        booking: existingPayment,
+      }));
+    }
 
     const requestedCounts: { [key: string]: number } = createEmptyBookedCounts();
-
     for (const room of rooms) {
       const type = normalizeRoomType(room.roomType);
       if (type && requestedCounts[type] !== undefined) {
         requestedCounts[type] += Number(room.quantity) || 0;
-      }
-    }
-
-    const overlappingRestrictions = await prisma.roomRestriction.findMany({
-      where: {
-        startDate: { lte: checkOut },
-        endDate: { gte: checkIn }
-      }
-    });
-    const restrictionBlockedCounts = computeRestrictionBlockedCounts(overlappingRestrictions);
-
-    for (const type of Object.keys(totalCapacities)) {
-      const requested = requestedCounts[type];
-      if (requested > 0) {
-        const effectiveCap = Math.max(0, totalCapacities[type] - (restrictionBlockedCounts[type] || 0));
-        const booked = bookedCounts[type] || 0;
-        const remaining = Math.max(0, effectiveCap - booked);
-        
-        if (requested > remaining) {
-          return corsResponse(NextResponse.json({
-            success: false,
-            error: `Overbooking validation block: Only ${remaining} ${type} room(s) are available on these dates, but you requested ${requested}.`
-          }, { status: 400 }));
-        }
       }
     }
 
@@ -262,7 +296,9 @@ export async function POST(request: Request) {
 
     const roomDetailsForSave = rooms.map((room: any) => {
       const canonicalRoomType = normalizeRoomType(room.roomType) || room.roomType;
-      const mattressCount = (room.guests > 2 && canonicalRoomType !== "Standard") ? (room.guests - 2) : 0;
+      const qtyNum = Number(room.quantity) || 1;
+      const guestsNum = Number(room.guests) || 1;
+      const mattressCount = (guestsNum > 2 && canonicalRoomType !== "Standard") ? (guestsNum - 2) : 0;
       const mattressCharge = mattressCount * 350;
 
       let roomNightsSum = 0;
@@ -279,14 +315,14 @@ export async function POST(request: Request) {
       }
 
       const avgPricePerNight = Math.round(roomNightsSum / nights);
-      calculatedTotal += roomNightsSum * room.quantity;
-      
+      calculatedTotal += roomNightsSum * qtyNum;
+
       return {
         roomType: canonicalRoomType,
         selectedSubtype: room.selectedSubtype,
-        quantity: Number(room.quantity),
-        guests: Number(room.guests),
-        extraMattress: room.guests > 2 && canonicalRoomType !== "Standard",
+        quantity: qtyNum,
+        guests: guestsNum,
+        extraMattress: guestsNum > 2 && canonicalRoomType !== "Standard",
         pricePerNight: avgPricePerNight
       };
     });
@@ -296,46 +332,153 @@ export async function POST(request: Request) {
     const advancePaid = Math.round(totalWithGst * 0.5);
     const balanceDue = totalWithGst - advancePaid;
 
-    // Generate Booking ID: HD-YYYYMMDD-[3 RANDOM DIGITS]
-    const dateStr = checkIn.toISOString().split("T")[0].replace(/-/g, "");
-    const randDigits = Math.floor(100 + Math.random() * 900);
-    const bookingId = `HD-${dateStr}-${randDigits}`;
-
     // Compute main fields for backwards compatibility
     const mainRoomType = rooms.map((r: any) => `${r.quantity}x ${normalizeRoomType(r.roomType) || r.roomType}`).join(", ");
     const mainSubtype = rooms.map((r: any) => r.selectedSubtype).join(", ");
 
-    const createdBooking = await prisma.booking.create({
-      data: {
-        bookingId,
-        guestName,
-        phone,
-        dob: dob || "N/A",
-        checkIn,
-        checkOut,
-        rooms: roomDetailsForSave,
-        roomType: mainRoomType,
-        selectedSubtype: mainSubtype,
-        totalAmount: totalWithGst,
-        paidAmount: advancePaid,
-        dueAmount: balanceDue,
-        paymentStatus: "Advance Paid",
-        bookingStatus: "Confirmed",
-        specialRequests: specialRequests || "",
-        razorpayOrderId: razorpay_order_id,
-        razorpayPaymentId: razorpay_payment_id
-      }
-    });
+    // Atomically lock affected (night, roomType) keys, re-check idempotency & availability
+    // (excluding this guest's own RoomHold), create Booking, and mark hold CONVERTED.
+    const lockKeys = getLockKeysForRooms(checkIn, checkOut, roomDetailsForSave);
 
-    // Await notifying Owner on Telegram directly
-    await sendOwnerTelegramNotification(createdBooking).catch(err => {
-      console.error("Failed to trigger owner Telegram notification background task:", err);
-    });
+    let result: { booking: any; alreadyProcessed: boolean };
+    try {
+      result = await withInventoryLocks(lockKeys, async (tx) => {
+        const duplicateInTx = await tx.booking.findFirst({
+          where: {
+            OR: [
+              { razorpayPaymentId: razorpay_payment_id },
+              { razorpayOrderId: razorpay_order_id },
+            ],
+          },
+        });
+        if (duplicateInTx) {
+          return { booking: duplicateInTx, alreadyProcessed: true };
+        }
+
+        const { isHotelFullyBlocked, blockedTypes, remainingByType } =
+          await computeLiveInventory({
+            client: tx,
+            checkIn,
+            checkOut,
+            excludeOrderId: razorpay_order_id,
+          });
+
+        if (isHotelFullyBlocked) {
+          await tx.roomHold.updateMany({
+            where: { razorpayOrderId: razorpay_order_id, status: "ACTIVE" },
+            data: { status: "RELEASED" },
+          });
+          throw new InventoryConflictError(
+            `These dates were blocked while your payment was processing. Please contact management with Payment ID: ${razorpay_payment_id}`,
+            409
+          );
+        }
+
+        for (const type of Object.keys(TOTAL_CAPACITIES)) {
+          const requested = requestedCounts[type];
+          if (requested > 0) {
+            if (blockedTypes.has(type)) {
+              await tx.roomHold.updateMany({
+                where: { razorpayOrderId: razorpay_order_id, status: "ACTIVE" },
+                data: { status: "RELEASED" },
+              });
+              throw new InventoryConflictError(
+                `${type} rooms were blocked while your payment was processing. Please contact management with Payment ID: ${razorpay_payment_id}`,
+                409
+              );
+            }
+            const remaining = remainingByType[type] ?? 0;
+            if (requested > remaining) {
+              await tx.roomHold.updateMany({
+                where: { razorpayOrderId: razorpay_order_id, status: "ACTIVE" },
+                data: { status: "RELEASED" },
+              });
+              throw new InventoryConflictError(
+                `Overbooking protection: Only ${remaining} ${type} room(s) remain on these dates. Your payment (${razorpay_payment_id}) is recorded—our team has been alerted immediately to assist or refund you.`,
+                409
+              );
+            }
+          }
+        }
+
+        let createdBooking: any = null;
+        for (let idAttempt = 0; idAttempt < 3; idAttempt++) {
+          const bookingId = generateUniqueBookingId(checkIn);
+          try {
+            createdBooking = await tx.booking.create({
+              data: {
+                bookingId,
+                guestName,
+                phone,
+                dob: dob || "N/A",
+                checkIn,
+                checkOut,
+                rooms: roomDetailsForSave,
+                roomType: mainRoomType,
+                selectedSubtype: mainSubtype,
+                totalAmount: totalWithGst,
+                paidAmount: advancePaid,
+                dueAmount: balanceDue,
+                paymentStatus: "Advance Paid",
+                bookingStatus: "Confirmed",
+                specialRequests: specialRequests || "",
+                razorpayOrderId: razorpay_order_id,
+                razorpayPaymentId: razorpay_payment_id
+              }
+            });
+            break;
+          } catch (createErr: any) {
+            if (isDuplicateKeyError(createErr) && idAttempt < 2) {
+              continue;
+            }
+            throw createErr;
+          }
+        }
+
+        await tx.roomHold.updateMany({
+          where: { razorpayOrderId: razorpay_order_id, status: "ACTIVE" },
+          data: { status: "CONVERTED" },
+        });
+
+        return { booking: createdBooking, alreadyProcessed: false };
+      });
+    } catch (lockErr: any) {
+      if (lockErr instanceof InventoryConflictError) {
+        after(() =>
+          sendOwnerTelegramConflictAlert({
+            guestName,
+            phone,
+            razorpayPaymentId: razorpay_payment_id,
+            razorpayOrderId: razorpay_order_id,
+            checkInStr,
+            checkOutStr,
+            reason: lockErr.message,
+          })
+        );
+        return corsResponse(
+          NextResponse.json(
+            { success: false, error: lockErr.message },
+            { status: lockErr.status }
+          )
+        );
+      }
+      throw lockErr;
+    }
+
+    if (!result.alreadyProcessed) {
+      // Send Telegram confirmation after returning the HTTP response so checkout stays fast under traffic.
+      after(() =>
+        sendOwnerTelegramNotification(result.booking).catch((err) => {
+          console.error("Failed to trigger owner Telegram notification:", err);
+        })
+      );
+    }
 
     return corsResponse(NextResponse.json({
       success: true,
+      alreadyProcessed: result.alreadyProcessed,
       message: "Payment verified and booking confirmed!",
-      booking: createdBooking
+      booking: result.booking
     }));
 
   } catch (err: any) {

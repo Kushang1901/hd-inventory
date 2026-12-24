@@ -39,7 +39,38 @@ model Booking {
   createdAt         DateTime?     @default(now())
   updatedAt         DateTime?     @updatedAt
 
+  @@index([bookingStatus, checkIn, checkOut])
+  @@index([razorpayPaymentId])
+  @@index([razorpayOrderId])
+  @@index([createdAt])
   @@map("bookings")
+}
+
+// Temporary room hold while guest completes Razorpay payment
+model RoomHold {
+  id              String        @id @default(auto()) @map("_id") @db.ObjectId
+  razorpayOrderId String?
+  checkIn         DateTime
+  checkOut        DateTime
+  rooms           RoomBooking[]
+  status          String        @default("ACTIVE") // ACTIVE, CONVERTED, RELEASED
+  expiresAt       DateTime
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([status, expiresAt, checkIn, checkOut])
+  @@index([razorpayOrderId])
+  @@map("room_holds")
+}
+
+// Per-(date, roomType) lock document to serialize concurrent bookings atomically
+model InventoryLock {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  lockKey   String   @unique // e.g. "2026-12-25:Deluxe"
+  version   Int      @default(0)
+  updatedAt DateTime @updatedAt
+
+  @@map("inventory_locks")
 }
 
 type RoomBooking {
@@ -61,6 +92,7 @@ model BlockedDate {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@index([startDate, endDate])
   @@map("blockeddates")
 }
 
@@ -88,6 +120,7 @@ model SeasonalPrice {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@index([startDate, endDate])
   @@map("seasonal_prices")
 }
 
@@ -170,6 +203,7 @@ model RoomRestriction {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
+  @@index([startDate, endDate])
   @@map("room_restrictions")
 }
 

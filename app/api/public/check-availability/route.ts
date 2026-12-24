@@ -3,10 +3,8 @@ import { connectToDatabase, prisma } from "@/lib/db";
 import { corsResponse, handleOptions } from "@/lib/cors";
 import {
   TOTAL_CAPACITIES,
-  createEmptyBookedCounts,
-  accumulateBookingRoomCounts,
-  normalizeRoomType,
 } from "@/lib/roomTypes";
+import { computeLiveInventory } from "@/lib/inventoryLock";
 
 export async function OPTIONS() {
   return handleOptions();
@@ -93,55 +91,15 @@ export async function GET(request: Request) {
       return corsResponse(NextResponse.json({ success: false, error: "Bookings are only allowed within the next 3 months." }, { status: 400 }));
     }
 
-    // 1. Fetch blocked dates overlapping with the selected range
-    const overlappingBlocks = await prisma.blockedDate.findMany({
-      where: {
-        startDate: { lte: checkOut },
-        endDate: { gte: checkIn }
-      }
-    });
-
-    const isHotelFullyBlocked = overlappingBlocks.some(block => block.roomType === "All");
-    const blockedRoomTypes = new Set(
-      overlappingBlocks
-        .filter(block => block.roomType !== "All")
-        .map(block => normalizeRoomType(block.roomType) || block.roomType)
-    );
-
-    // 2. Define standard total physical capacities
+    // 1. Compute live availability including active bookings, unexpired payment holds,
+    //    blocked dates, and room restrictions.
     const totalCapacities: { [key: string]: number } = { ...TOTAL_CAPACITIES };
-
-    // 3. Fetch overlapping active bookings (not Cancelled)
-    const activeOverlappingBookings = await prisma.booking.findMany({
-      where: {
-        bookingStatus: { not: "Cancelled" },
-        checkIn: { lt: checkOut },
-        checkOut: { gt: checkIn }
-      }
-    });
-
-    const bookedCounts: { [key: string]: number } = createEmptyBookedCounts();
-
-    activeOverlappingBookings.forEach((b: any) => {
-      accumulateBookingRoomCounts(b, bookedCounts);
-    });
-
-    // 3b. Fetch room restrictions overlapping this range to reduce effective capacity
-    const overlappingRestrictions = await prisma.roomRestriction.findMany({
-      where: {
-        startDate: { lte: checkOut },
-        endDate: { gte: checkIn }
-      }
-    });
-
-    // Build a map of roomType => max blockedCount across all overlapping restrictions
-    const restrictionBlockedCounts: { [key: string]: number } = {};
-    overlappingRestrictions.forEach((r: any) => {
-      const existing = restrictionBlockedCounts[r.roomType] || 0;
-      if (r.blockedCount > existing) {
-        restrictionBlockedCounts[r.roomType] = r.blockedCount;
-      }
-    });
+    const {
+      bookedCounts,
+      heldCounts,
+      restrictionBlockedCounts,
+      remainingByType,
+    } = await computeLiveInventory({ checkIn, checkOut });
 
     // 4. Room Configuration Details - Dynamically queried from MongoDB with seasonal overrides
     const dbPrices = await prisma.roomPrice.findMany({});
@@ -219,17 +177,13 @@ export async function GET(request: Request) {
     const roomsAvailability = roomTypesMetadata.map((room) => {
       const restrictionBlock = restrictionBlockedCounts[room.id] || 0;
       const effectiveCapacity = Math.max(0, totalCapacities[room.id] - restrictionBlock);
-      let available = effectiveCapacity - (bookedCounts[room.id] || 0);
-
-      // Apply full date block rules (full block wins over restriction)
-      if (isHotelFullyBlocked || blockedRoomTypes.has(room.id)) {
-        available = 0;
-      }
+      const available = remainingByType[room.id] ?? 0;
 
       return {
         ...room,
         totalCapacity: totalCapacities[room.id],
         bookedCount: bookedCounts[room.id] || 0,
+        heldCount: heldCounts[room.id] || 0,
         restrictedCount: restrictionBlock,
         effectiveCapacity,
         availableCount: Math.max(0, available)

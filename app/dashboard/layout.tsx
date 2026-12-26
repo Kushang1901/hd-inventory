@@ -15,7 +15,8 @@ import {
   Bot,
   ShieldOff,
   Landmark,
-  Mail
+  Mail,
+  BarChart3
 } from "lucide-react";
 
 export default function DashboardLayout({
@@ -149,6 +150,7 @@ export default function DashboardLayout({
     { name: "Calendar View", href: "/dashboard/calendar", icon: Calendar },
     { name: "Set Price", href: "/dashboard/set-price", icon: Coins },
     { name: "Settlements", href: "/dashboard/settlements", icon: Landmark },
+    { name: "Graphs", href: "/dashboard/graphs", icon: BarChart3 },
     { name: "Mail Center", href: "/dashboard/mail", icon: Mail },
   ];
 
